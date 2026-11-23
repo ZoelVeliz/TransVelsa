@@ -2,6 +2,7 @@
 
 import { startTransition, useActionState, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import type { EstadoUsuario } from "@/lib/acciones-usuarios";
+import { confirmar, type OpcionesConfirmar } from "./confirmar";
 import { Icono, type NombreIcono } from "./iconos";
 import { claseBotonPrimario, claseBotonSecundario } from "./ui";
 
@@ -179,8 +180,8 @@ export function AccionesUsuario({
   const [cual, setCual] = useState<string | null>(null);
   const [estado, setEstado] = useState<EstadoUsuario>({});
 
-  const ejecutar = (clave: string, fn: Accion, pregunta?: string) => {
-    if (pregunta && !confirm(pregunta)) return;
+  const ejecutar = async (clave: string, fn: Accion, pregunta?: OpcionesConfirmar) => {
+    if (pregunta && !(await confirmar(pregunta))) return;
     setEstado({});
     setCual(clave);
     iniciar(async () => {
@@ -193,7 +194,7 @@ export function AccionesUsuario({
     });
   };
 
-  const boton = (clave: string, texto: string, icono: NombreIcono, fn: Accion, pregunta?: string, peligro?: boolean) => (
+  const boton = (clave: string, texto: string, icono: NombreIcono, fn: Accion, pregunta?: OpcionesConfirmar, peligro?: boolean) => (
     <button
       type="button"
       disabled={pendiente}
@@ -211,17 +212,48 @@ export function AccionesUsuario({
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2 lg:justify-end">
         {activo
-          ? boton("activo", "Desactivar", "candado", alternarActivo, `¿Desactivar la cuenta de ${nombre}? Se cerrarán sus sesiones abiertas.`, true)
+          ? boton(
+              "activo",
+              "Desactivar",
+              "candado",
+              alternarActivo,
+              {
+                titulo: `¿Desactivar la cuenta de ${nombre}?`,
+                mensaje: "No podrá entrar al panel y se cerrarán sus sesiones abiertas. Puedes volver a activarla cuando quieras.",
+                confirmar: "Desactivar",
+                tono: "peligro",
+                icono: "candado",
+              },
+              true,
+            )
           : boton("activo", "Activar", "checkCirculo", alternarActivo)}
         {esAdmin
-          ? boton("admin", "Quitar admin", "usuario", alternarAdmin, `¿Quitarle a ${nombre} el rol de administrador?`)
-          : boton("admin", "Hacer admin", "usuarios", alternarAdmin, `¿Hacer administrador a ${nombre}? Podrá crear y desactivar cuentas.`)}
+          ? boton("admin", "Quitar admin", "usuario", alternarAdmin, {
+              titulo: `¿Quitarle a ${nombre} el rol de administrador?`,
+              mensaje: "Seguirá usando el panel, pero ya no podrá crear ni administrar cuentas.",
+              confirmar: "Quitar admin",
+              tono: "aviso",
+              icono: "usuario",
+            })
+          : boton("admin", "Hacer admin", "usuarios", alternarAdmin, {
+              titulo: `¿Hacer administrador a ${nombre}?`,
+              mensaje: "Podrá crear, desactivar y restablecer las cuentas de otras personas.",
+              confirmar: "Hacer admin",
+              tono: "marca",
+              icono: "usuarios",
+            })}
         {boton(
           "reset",
           "Nueva contraseña",
           "recargar",
           restablecer,
-          `¿Crear una contraseña temporal nueva para ${nombre}? La actual dejará de servir y se cerrarán sus sesiones.`,
+          {
+            titulo: `¿Nueva contraseña para ${nombre}?`,
+            mensaje: "Se crea una contraseña temporal. La actual deja de servir y se cierran sus sesiones abiertas.",
+            confirmar: "Crear contraseña",
+            tono: "aviso",
+            icono: "candado",
+          },
         )}
       </div>
       {(estado.error || estado.mensaje) && <Resultado estado={estado} alCerrar={() => setEstado({})} />}

@@ -193,18 +193,12 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
 
           <div className="grid gap-3 sm:gap-4 lg:grid-cols-2">
             <Tarjeta
-              titulo="Ingresos por camión"
+              titulo="Resultado por camión"
               icono="camion"
-              extra={<Pastilla>{porCamion.length}</Pastilla>}
+              descripcion="Fletes entregados menos los gastos cargados a cada camión"
+              extra={<Pastilla>{porCamion.filter((c) => !c.general).length}</Pastilla>}
             >
-              <Ranking
-                filas={porCamion.map((c) => ({
-                  etiqueta: c.etiqueta,
-                  placa: true,
-                  detalle: cantidad(c.viajes, "viaje", "viajes"),
-                  valor: c.valor,
-                }))}
-              />
+              <ResultadoCamiones filas={porCamion} />
             </Tarjeta>
             <Tarjeta
               titulo="Ingresos por destino"
@@ -689,6 +683,62 @@ function Ranking({
           </li>
         );
       })}
+    </ol>
+  );
+}
+
+type FilaCamion = Awaited<ReturnType<typeof obtenerReporte>>["porCamion"][number];
+
+// Cada camión: lo que generó (fletes) contra lo que gastó, y su resultado. Los
+// gastos sin camión van en "General". Todas las filas suman el resultado total.
+function ResultadoCamiones({ filas }: { filas: FilaCamion[] }) {
+  if (filas.length === 0) return <Vacio icono="camion">Sin viajes ni gastos de camiones en este rango.</Vacio>;
+  const tope = Math.max(1, ...filas.map((f) => Math.max(f.valor, f.gastos)));
+  return (
+    <ol className="-my-1 divide-y divide-borde/70">
+      {filas.map((f, i) => (
+        <li key={f.etiqueta} className="py-3 animate-entrada" style={{ animationDelay: `${i * 40}ms` }}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              {f.general ? (
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-tenue">
+                  <Icono nombre="caja" className="size-4" />
+                  General
+                </span>
+              ) : (
+                <Placa placa={f.etiqueta} />
+              )}
+              <span className="truncate text-xs text-tenue">
+                {f.general ? "gastos sin camión" : cantidad(f.viajes, "viaje", "viajes")}
+              </span>
+            </div>
+            <Resultado valor={f.resultado} />
+          </div>
+          {/* Fletes (verde) contra gastos (rojo), en la misma escala para todos */}
+          <dl className="mt-2 grid gap-1.5 text-xs">
+            <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_6.5rem] items-center gap-2">
+              <dt className="text-tenue">Fletes</dt>
+              <dd aria-hidden className="h-1.5 overflow-hidden rounded-full bg-slate-900/[0.05]">
+                <div
+                  className="h-full origin-left rounded-full bg-exito animate-crecer-x"
+                  style={{ width: `${(f.valor / tope) * 100}%` }}
+                />
+              </dd>
+              <dd className="text-right font-medium whitespace-nowrap text-tinta tabular-nums">{formatoQ(f.valor)}</dd>
+            </div>
+            <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_6.5rem] items-center gap-2">
+              <dt className="text-tenue">Gastos</dt>
+              <dd aria-hidden className="h-1.5 overflow-hidden rounded-full bg-slate-900/[0.05]">
+                <div
+                  className="h-full origin-left rounded-full bg-acento animate-crecer-x"
+                  style={{ width: `${(f.gastos / tope) * 100}%` }}
+                />
+              </dd>
+              <dd className="text-right font-medium whitespace-nowrap text-tinta tabular-nums">−{formatoQ(f.gastos)}</dd>
+            </div>
+          </dl>
+        </li>
+      ))}
     </ol>
   );
 }

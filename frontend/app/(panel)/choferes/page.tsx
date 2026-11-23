@@ -298,6 +298,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           )}
 
           {listaPilotos.length > 0 && (
+            <div className="space-y-5">
             <PanelAlta
               titulo="Registrar adelanto o préstamo"
               descripcion="Se descuenta de la liquidación del periodo en que cae su fecha."
@@ -341,6 +342,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 </Campo>
               </Formulario>
             </PanelAlta>
+            <ListaMovimientos movimientos={movimientos} pilotos={listaPilotos} rango={rango} />
+            </div>
           )}
           </div>
         </div>
@@ -842,7 +845,8 @@ function Recibo({
                   <span className="shrink-0">
                     <BotonBorrar
                       accion={borrarMovimiento.bind(null, m.id)}
-                      pregunta={`¿Borrar este ${adelanto ? "adelanto" : "préstamo"} de ${formatoQ(m.monto)} del ${formatoFecha(m.fecha)}?`}
+                      pregunta={`¿Borrar este ${adelanto ? "adelanto" : "préstamo"}?`}
+                      detalles={detallesMovimiento(m, piloto.nombre)}
                     />
                   </span>
                 </li>
@@ -852,5 +856,78 @@ function Recibo({
         </details>
       )}
     </article>
+  );
+}
+
+type Movimiento = typeof movimientosPiloto.$inferSelect;
+
+// Ficha del adelanto/préstamo en la confirmación de borrado.
+function detallesMovimiento(m: Movimiento, piloto: string) {
+  return [
+    { etiqueta: "Piloto", valor: piloto },
+    { etiqueta: "Tipo", valor: m.tipo === "Adelanto" ? "Adelanto de viático" : "Préstamo" },
+    { etiqueta: "Fecha", valor: formatoFecha(m.fecha) },
+    ...(m.descripcion ? [{ etiqueta: "Nota", valor: m.descripcion }] : []),
+    { etiqueta: "Monto", valor: formatoQ(m.monto) },
+  ];
+}
+
+// Todos los adelantos y préstamos del periodo, a la vista y con su botón de
+// borrar (incluye los de pilotos inactivos, que no tienen recibo arriba).
+function ListaMovimientos({
+  movimientos,
+  pilotos: lista,
+  rango,
+}: {
+  movimientos: Movimiento[];
+  pilotos: (typeof pilotos.$inferSelect)[];
+  rango: string;
+}) {
+  const nombreDe = (id: number) => lista.find((p) => p.id === id)?.nombre ?? "Piloto";
+  const total = movimientos.reduce((s, m) => s + m.monto, 0);
+  return (
+    <section aria-labelledby="titulo-movimientos" className="overflow-hidden rounded-interno bg-white/50 ring-1 ring-borde ring-inset">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-borde px-4 py-3">
+        <div>
+          <h3 id="titulo-movimientos" className="flex items-center gap-2 font-display text-[15px] font-semibold tracking-tight text-tinta">
+            Adelantos y préstamos
+            <Pastilla>{movimientos.length}</Pastilla>
+          </h3>
+          <p className="text-xs text-tenue">Del periodo {rango} · cambia las fechas arriba para ver otros</p>
+        </div>
+        {movimientos.length > 0 && <Monto valor={total} tipo="salida" className="text-sm" />}
+      </header>
+      {movimientos.length === 0 ? (
+        <p className="px-4 py-6 text-center text-sm text-tenue">No hay adelantos ni préstamos en este periodo.</p>
+      ) : (
+        <ul className="divide-y divide-borde">
+          {movimientos.map((m) => {
+            const adelanto = m.tipo === "Adelanto";
+            const piloto = nombreDe(m.pilotoId);
+            return (
+              <li key={m.id} className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/70">
+                <Avatar nombre={piloto} />
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <span className="font-medium text-tinta">{piloto}</span>
+                    <Insignia tono={adelanto ? "alerta" : "peligro"}>{adelanto ? "Adelanto" : "Préstamo"}</Insignia>
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-tenue">
+                    <span className="tabular-nums">{formatoFecha(m.fecha)}</span>
+                    {m.descripcion ? ` · ${m.descripcion}` : ""}
+                  </p>
+                </div>
+                <Monto valor={m.monto} tipo="salida" className="shrink-0 text-sm" />
+                <BotonBorrar
+                  accion={borrarMovimiento.bind(null, m.id)}
+                  pregunta={`¿Borrar este ${adelanto ? "adelanto" : "préstamo"} de ${piloto}?`}
+                  detalles={detallesMovimiento(m, piloto)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

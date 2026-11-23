@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { BarraSuperior, MenuUsuario } from "@/components/barra-superior";
 import { PaletaComandos } from "@/components/comandos";
+import { Confirmador } from "@/components/confirmar";
 import { Destello } from "@/components/destello";
 import { EncabezadoMovil, NavegacionMovil, Sidebar } from "@/components/navegacion";
 import { usuarioActual } from "@/lib/sesion";
@@ -35,6 +36,7 @@ export default function LayoutPanel({ children }: LayoutProps<"/">) {
       </div>
       <NavegacionMovil />
       <PaletaComandos />
+      <Confirmador />
       <Destello />
     </>
   );

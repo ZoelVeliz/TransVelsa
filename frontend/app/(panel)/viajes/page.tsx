@@ -470,6 +470,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                           <BotonBorrar
                             accion={borrarViaje.bind(null, f.id)}
                             pregunta={`¿Borrar el pedido ${f.pedido}?`}
+                            detalles={detallesViaje(f)}
                           />
                         </td>
                       </tr>
@@ -725,8 +726,21 @@ function TarjetaViaje({ viaje: f, estatus }: { viaje: FilaViaje; estatus: ReactN
             {formatoQ(f.tarifaFlete)}
           </p>
         </div>
-        <BotonBorrar accion={borrarViaje.bind(null, f.id)} pregunta={`¿Borrar el pedido ${f.pedido}?`} />
+        <BotonBorrar
+          accion={borrarViaje.bind(null, f.id)}
+          pregunta={`¿Borrar el pedido ${f.pedido}?`}
+          detalles={detallesViaje(f)}
+        />
       </div>
     </li>
   );
+}
+
+// Ficha del viaje en la confirmación de borrado.
+function detallesViaje(f: { destino: string; producto: string; fecha: string; tarifaFlete: number }) {
+  return [
+    { etiqueta: "Destino", valor: `${f.destino} · ${f.producto}` },
+    { etiqueta: "Fecha", valor: formatoFecha(f.fecha) },
+    { etiqueta: "Flete", valor: formatoQ(f.tarifaFlete) },
+  ];
 }

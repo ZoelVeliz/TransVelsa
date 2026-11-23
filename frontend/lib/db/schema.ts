@@ -93,17 +93,24 @@ export const viajes = pgTable("viajes", {
   creadoEn: timestamp("creado_en").notNull().defaultNow(),
 });
 
-export const gastos = pgTable("gastos", {
-  id: serial("id").primaryKey(),
-  categoria: categoriaGasto("categoria").notNull(),
-  fecha: date("fecha").notNull(),
-  anio: integer("anio").notNull(),
-  semana: integer("semana").notNull(),
-  descripcion: text("descripcion").notNull(),
-  monto: dinero("monto").notNull(),
-  pagadoPor: text("pagado_por").notNull(),
-  creadoEn: timestamp("creado_en").notNull().defaultNow(),
-});
+export const gastos = pgTable(
+  "gastos",
+  {
+    id: serial("id").primaryKey(),
+    categoria: categoriaGasto("categoria").notNull(),
+    fecha: date("fecha").notNull(),
+    anio: integer("anio").notNull(),
+    semana: integer("semana").notNull(),
+    descripcion: text("descripcion").notNull(),
+    monto: dinero("monto").notNull(),
+    pagadoPor: text("pagado_por").notNull(),
+    // Camión al que se carga el gasto. Vacío = gasto "General" (no es de un
+    // camión en particular). Con o sin camión, todo suma al total de gastos.
+    camionId: integer("camion_id").references(() => camiones.id),
+    creadoEn: timestamp("creado_en").notNull().defaultNow(),
+  },
+  (t) => [index("gastos_camion_id_idx").on(t.camionId)],
+);
 
 export const movimientosPiloto = pgTable("movimientos_piloto", {
   id: serial("id").primaryKey(),

@@ -1,11 +1,11 @@
-import { and, asc, count, desc, eq, gte, lte, sum, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gte, isNull, lte, sum, type SQL } from "drizzle-orm";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { io } from "next/cache";
 import { Suspense } from "react";
 import { borrarGasto, crearGasto } from "@/lib/acciones";
 import { CATEGORIAS_GASTO, RESPONSABLES } from "@/lib/constantes";
-import { db, gastos } from "@/lib/db";
+import { camiones, db, gastos } from "@/lib/db";
 import { paginacion, param, paramFecha, paramNumero, urlCon, type Params } from "@/lib/filtros";
 import { formatoFecha, formatoQ, hoyISO, cantidad } from "@/lib/formato";
 import { BotonBorrar, Formulario } from "@/components/interactivos";
@@ -28,13 +28,17 @@ import {
   Insignia,
   PanelAlta,
   Pastilla,
+  Placa,
   Resumen,
   Tarjeta,
   TotalMovil,
   Vacio,
 } from "@/components/ui";
 
-type Gasto = typeof gastos.$inferSelect;
+type Gasto = typeof gastos.$inferSelect & { placa: string | null };
+
+/** Valor del filtro ?camion=: el id de un camión, o "general" (gastos sin camión). */
+const GENERAL = "general";
 
 const responsable = (nombre: string) => RESPONSABLES.find((r) => r.nombre === nombre);
 const colorDe = (nombre: string) => responsable(nombre)?.clase ?? "bg-slate-200";
@@ -79,7 +83,12 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     fechaDesde,
     fechaHasta,
     pagadoPor: RESPONSABLES.find((r) => r.nombre === param(sp, "pagadoPor"))?.nombre,
+    camion: param(sp, "camion"),
   };
+  const listaCamiones = await db.select().from(camiones).orderBy(asc(camiones.placa));
+  // Solo se acepta "general" o el id de un camión que exista.
+  const camionFiltrado = listaCamiones.find((c) => String(c.id) === filtro.camion);
+  const filtroCamion = filtro.camion === GENERAL ? GENERAL : camionFiltrado ? String(camionFiltrado.id) : undefined;
 
   const condiciones: SQL[] = [];
   if (filtro.anio) condiciones.push(eq(gastos.anio, filtro.anio));
@@ -87,6 +96,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   if (filtro.fechaDesde) condiciones.push(gte(gastos.fecha, filtro.fechaDesde));
   if (filtro.fechaHasta) condiciones.push(lte(gastos.fecha, filtro.fechaHasta));
   if (filtro.pagadoPor) condiciones.push(eq(gastos.pagadoPor, filtro.pagadoPor));
+  if (filtroCamion === GENERAL) condiciones.push(isNull(gastos.camionId));
+  else if (camionFiltrado) condiciones.push(eq(gastos.camionId, camionFiltrado.id));
 
   const donde = and(...condiciones);
   const [semanas, agrupado] = await Promise.all([
@@ -99,12 +110,13 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       .select({
         categoria: gastos.categoria,
         pagadoPor: gastos.pagadoPor,
+        camionId: gastos.camionId,
         n: count(),
         monto: sum(gastos.monto).mapWith(Number),
       })
       .from(gastos)
       .where(donde)
-      .groupBy(gastos.categoria, gastos.pagadoPor),
+      .groupBy(gastos.categoria, gastos.pagadoPor, gastos.camionId),
   ]);
 
   const sumar = (f: (x: (typeof agrupado)[number]) => boolean, campo: "n" | "monto") =>
@@ -117,6 +129,20 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const porPersona = Object.fromEntries(
     RESPONSABLES.map((r) => [r.nombre, sumar((x) => x.pagadoPor === r.nombre, "monto")]),
   );
+  // Por camión (los sin camión van en "General"). La suma de todos = total.
+  const porCamion = [
+    ...listaCamiones.map((c) => ({ clave: String(c.id), placa: c.placa as string | null, activo: c.activo })),
+    { clave: GENERAL, placa: null, activo: true },
+  ].map((c) => {
+    const de = (x: (typeof agrupado)[number]) =>
+      c.clave === GENERAL ? x.camionId === null : String(x.camionId) === c.clave;
+    return {
+      ...c,
+      diesel: sumar((x) => de(x) && x.categoria === "Diesel", "monto"),
+      repuestos: sumar((x) => de(x) && x.categoria === "Repuestos", "monto"),
+      n: sumar(de, "n"),
+    };
+  });
 
   // Cada tabla pagina por su cuenta: ?paginaDiesel=2&paginaRepuestos=1
   const claves = ["paginaDiesel", "paginaRepuestos"];
@@ -128,8 +154,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const paginaRepuestos = acotar(pagRepuestos.pagina, nRepuestos);
   const listar = (categoria: Gasto["categoria"], pagina: number) =>
     db
-      .select()
+      .select({ ...getTableColumns(gastos), placa: camiones.placa })
       .from(gastos)
+      .leftJoin(camiones, eq(gastos.camionId, camiones.id))
       .where(and(donde, eq(gastos.categoria, categoria)))
       .orderBy(asc(gastos.fecha), asc(gastos.id))
       .limit(porPagina)
@@ -140,7 +167,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   ]);
 
   const hayFiltros = Boolean(
-    filtro.anio || filtro.semana || filtro.fechaDesde || filtro.fechaHasta || filtro.pagadoPor,
+    filtro.anio || filtro.semana || filtro.fechaDesde || filtro.fechaHasta || filtro.pagadoPor || filtroCamion,
   );
   const nTotal = nDiesel + nRepuestos;
 
@@ -153,6 +180,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   else if (filtro.fechaDesde) contexto.push(`Desde ${formatoFecha(filtro.fechaDesde)}`);
   else if (filtro.fechaHasta) contexto.push(`Hasta ${formatoFecha(filtro.fechaHasta)}`);
   if (filtro.pagadoPor) contexto.push(`Pagó ${filtro.pagadoPor}`);
+  if (filtroCamion === GENERAL) contexto.push("Gastos generales");
+  else if (camionFiltrado) contexto.push(`Camión ${camionFiltrado.placa}`);
 
   const tablas = [
     {
@@ -240,6 +269,22 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                   ))}
                 </select>
               </Campo>
+              <Campo etiqueta="Camión" ayuda="Vacío = gasto general">
+                <select
+                  name="camionId"
+                  defaultValue={camionFiltrado?.activo ? camionFiltrado.id : ""}
+                  className={`${claseInput} sm:w-40`}
+                >
+                  <option value="">General</option>
+                  {listaCamiones
+                    .filter((c) => c.activo)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.placa}
+                      </option>
+                    ))}
+                </select>
+              </Campo>
               <Campo etiqueta="Descripción" ancho>
                 <input
                   name="descripcion"
@@ -297,6 +342,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         <QuienPago sp={sp} porPersona={porPersona} total={total} activo={filtro.pagadoPor} />
       </div>
 
+      <PorCamion sp={sp} filas={porCamion} total={total} activo={filtroCamion} />
+
       <BarraHerramientas>
         <Filtros action="/gastos" activos={hayFiltros} plegable>
           {porPagina !== 20 && <input type="hidden" name="porPagina" value={porPagina} />}
@@ -322,11 +369,22 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           <Campo etiqueta="Fecha hasta" ancho>
             <input name="fechaHasta" type="date" defaultValue={filtro.fechaHasta} className={claseInput} />
           </Campo>
-          <Campo etiqueta="Pagado por" ancho>
+          <Campo etiqueta="Pagado por">
             <select name="pagadoPor" defaultValue={filtro.pagadoPor ?? ""} className={`${claseInput} sm:w-36`}>
               <option value="">Todos</option>
               {RESPONSABLES.map((r) => (
                 <option key={r.nombre}>{r.nombre}</option>
+              ))}
+            </select>
+          </Campo>
+          <Campo etiqueta="Camión">
+            <select name="camion" defaultValue={filtroCamion ?? ""} className={`${claseInput} sm:w-36`}>
+              <option value="">Todos</option>
+              <option value={GENERAL}>General</option>
+              {listaCamiones.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.placa}
+                </option>
               ))}
             </select>
           </Campo>
@@ -457,8 +515,16 @@ function QuienPago({
   );
 }
 
-const preguntaBorrar = (g: Gasto) =>
-  `¿Borrar el gasto "${g.descripcion}" del ${formatoFecha(g.fecha)} por ${formatoQ(g.monto)}?`;
+const preguntaBorrar = (g: Gasto) => `¿Borrar el gasto “${g.descripcion}”?`;
+
+// Ficha del gasto en la confirmación de borrado.
+const detallesGasto = (g: Gasto) => [
+  { etiqueta: "Tipo", valor: g.categoria === "Diesel" ? "Diésel" : g.categoria },
+  { etiqueta: "Fecha", valor: `${formatoFecha(g.fecha)} · Sem. ${g.semana}` },
+  { etiqueta: "Camión", valor: g.placa ?? "General" },
+  { etiqueta: "Pagó", valor: g.pagadoPor },
+  { etiqueta: "Costo", valor: formatoQ(g.monto) },
+];
 
 function ChipResponsable({ nombre }: { nombre: string }) {
   return (
@@ -551,11 +617,12 @@ function TablaGastos({
                   </span>
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs text-tenue">
+                  <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-tenue">
                     Pagó <ChipResponsable nombre={g.pagadoPor} />
+                    <ChipCamion placa={g.placa} />
                   </span>
                   <span className="-my-1.5 -mr-1.5">
-                    <BotonBorrar accion={borrarGasto.bind(null, g.id)} pregunta={preguntaBorrar(g)} />
+                    <BotonBorrar accion={borrarGasto.bind(null, g.id)} pregunta={preguntaBorrar(g)} detalles={detallesGasto(g)} />
                   </span>
                 </div>
               </li>
@@ -568,16 +635,18 @@ function TablaGastos({
             {/* Anchos fijos: Diésel y Repuestos quedan alineadas una bajo la otra. */}
             <table className={`${claseTabla} lg:table-fixed`}>
               <colgroup>
-                <col className="lg:w-36" />
+                <col className="lg:w-32" />
                 <col />
-                <col className="lg:w-36" />
-                <col className="lg:w-36" />
+                <col className="lg:w-28" />
+                <col className="lg:w-28" />
+                <col className="lg:w-32" />
                 <col className="w-14" />
               </colgroup>
               <thead className={claseThead}>
                 <tr>
                   <th>Fecha</th>
                   <th>Descripción</th>
+                  <th>Camión</th>
                   <th>Pagó</th>
                   <th className="text-right">Costo</th>
                   <th className="w-12">
@@ -596,20 +665,23 @@ function TablaGastos({
                     </td>
                     <td className="min-w-48 font-medium text-tinta">{g.descripcion}</td>
                     <td>
+                      <ChipCamion placa={g.placa} />
+                    </td>
+                    <td>
                       <ChipResponsable nombre={g.pagadoPor} />
                     </td>
                     <td className="whitespace-nowrap text-right font-semibold text-tinta tabular-nums">
                       {formatoQ(g.monto)}
                     </td>
                     <td className="text-right">
-                      <BotonBorrar accion={borrarGasto.bind(null, g.id)} pregunta={preguntaBorrar(g)} />
+                      <BotonBorrar accion={borrarGasto.bind(null, g.id)} pregunta={preguntaBorrar(g)} detalles={detallesGasto(g)} />
                     </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr className={claseTotal}>
-                  <td colSpan={3}>
+                  <td colSpan={4}>
                     <span className="text-eyebrow uppercase tracking-[0.1em] text-tenue">
                       Total {titulo.toLowerCase()}
                     </span>
@@ -626,6 +698,137 @@ function TablaGastos({
           {paginacion}
         </>
       )}
+    </Tarjeta>
+  );
+}
+
+// Placa del camión del gasto, o "General" si no se cargó a ningún camión.
+function ChipCamion({ placa }: { placa: string | null }) {
+  return placa ? (
+    <Placa placa={placa} />
+  ) : (
+    <span className="inline-flex items-center rounded-md bg-slate-900/[0.05] px-1.5 py-0.5 text-xs font-medium text-tenue ring-1 ring-borde">
+      General
+    </span>
+  );
+}
+
+type FilaCamion = {
+  clave: string;
+  placa: string | null;
+  activo: boolean;
+  diesel: number;
+  repuestos: number;
+  n: number;
+};
+
+// Cuánto se ha gastado en cada camión (y en "General"). Cada mosaico filtra la
+// página por ese camión. La suma de todos los mosaicos es el total de gastos.
+function PorCamion({
+  sp,
+  filas,
+  total,
+  activo,
+}: {
+  sp: Params;
+  filas: FilaCamion[];
+  total: number;
+  activo?: string;
+}) {
+  // Camiones dados de baja sin gastos en lo filtrado no se muestran.
+  const visibles = filas
+    .filter((f) => f.activo || f.n > 0 || f.clave === activo)
+    .sort((a, b) => {
+      if (a.clave === GENERAL) return 1;
+      if (b.clave === GENERAL) return -1;
+      return b.diesel + b.repuestos - (a.diesel + a.repuestos);
+    });
+  const conCamion = filas.filter((f) => f.clave !== GENERAL).reduce((s, f) => s + f.diesel + f.repuestos, 0);
+  return (
+    <Tarjeta
+      titulo="Gasto por camión"
+      icono="camion"
+      descripcion={
+        activo
+          ? "Toca de nuevo para ver todos los camiones"
+          : `${porcentaje(conCamion, total)}% del gasto está cargado a un camión · toca uno para filtrar`
+      }
+      extra={<Pastilla>{visibles.length - 1}</Pastilla>}
+    >
+      <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+        {visibles.map((f) => {
+          const monto = f.diesel + f.repuestos;
+          const esActivo = activo === f.clave;
+          const general = f.clave === GENERAL;
+          const nombre = general ? "Gastos generales" : `Camión ${f.placa}`;
+          return (
+            <li key={f.clave}>
+              <Link
+                href={urlCon("/gastos", sp, {
+                  camion: esActivo ? undefined : f.clave,
+                  paginaDiesel: undefined,
+                  paginaRepuestos: undefined,
+                })}
+                scroll={false}
+                data-destello
+                aria-current={esActivo ? "true" : undefined}
+                aria-label={`${nombre}: ${formatoQ(monto)}, ${porcentaje(monto, total)}% del total${esActivo ? " (filtro aplicado, quitar)" : ", filtrar"}`}
+                className={`group relative flex h-full flex-col overflow-hidden rounded-interno p-3.5 ring-1 transition-[box-shadow,translate,background-color] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca aria-[current=true]:bg-marca-50/80 aria-[current=true]:ring-2 aria-[current=true]:ring-marca [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:shadow-elevada ${
+                  general ? "border border-dashed border-borde-fuerte bg-white/40 ring-transparent" : "bg-white/70 ring-borde"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  {general ? (
+                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-tenue">
+                      <Icono nombre="caja" className="size-4" />
+                      General
+                    </span>
+                  ) : (
+                    <Placa placa={f.placa ?? ""} grande />
+                  )}
+                  {esActivo ? (
+                    <Icono nombre="equis" className="size-4 shrink-0 text-marca-oscuro" />
+                  ) : (
+                    <span className="text-xs text-tenue tabular-nums">{porcentaje(monto, total)}%</span>
+                  )}
+                </div>
+                <p className={`mt-3 text-xl font-semibold tracking-tight tabular-nums ${monto > 0 ? "text-tinta" : "text-suave"}`}>
+                  {formatoQ(monto)}
+                </p>
+                {/* Reparto diésel / repuestos de este camión */}
+                <div
+                  aria-hidden
+                  className="mt-2.5 flex h-1.5 gap-px overflow-hidden rounded-full bg-slate-900/[0.06]"
+                >
+                  {monto > 0 && (
+                    <>
+                      <span className="h-full bg-acento" style={{ width: `${(f.diesel / monto) * 100}%` }} />
+                      <span className="h-full bg-marca" style={{ width: `${(f.repuestos / monto) * 100}%` }} />
+                    </>
+                  )}
+                </div>
+                <dl className="mt-2.5 grid grid-cols-2 gap-2 text-xs">
+                  <div className="min-w-0">
+                    <dt className="flex items-center gap-1 text-tenue">
+                      <span aria-hidden className="size-2 rounded-sm bg-acento" />
+                      Diésel
+                    </dt>
+                    <dd className="truncate font-medium text-tinta tabular-nums">{formatoQ(f.diesel)}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="flex items-center gap-1 text-tenue">
+                      <span aria-hidden className="size-2 rounded-sm bg-marca" />
+                      Repuestos
+                    </dt>
+                    <dd className="truncate font-medium text-tinta tabular-nums">{formatoQ(f.repuestos)}</dd>
+                  </div>
+                </dl>
+                {!f.activo && <p className="mt-2 text-[11px] text-suave">Camión inactivo</p>}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </Tarjeta>
   );
 }

@@ -223,7 +223,7 @@ export async function GET(request: NextRequest) {
     fila++;
   };
 
-  seccion("INGRESOS POR CAMIÓN");
+  seccion("RESULTADO POR CAMIÓN");
   fila = tabla(
     resumen,
     fila,
@@ -231,9 +231,12 @@ export async function GET(request: NextRequest) {
       { titulo: "Placa", ancho: 34 },
       { titulo: "Viajes", ancho: 14, formato: "0", alinear: "right" },
       { titulo: "Ingresos", ancho: 18, formato: Q, alinear: "right" },
+      { titulo: "Gastos", ancho: 18, formato: Q, alinear: "right" },
+      { titulo: "Resultado", ancho: 18, formato: Q, alinear: "right" },
     ],
-    reporte.porCamion.map((c) => [c.etiqueta, c.viajes, c.valor]),
-    { etiqueta: "Total", columnas: [2, 3] },
+    // "General" = gastos sin camión asignado.
+    reporte.porCamion.map((c) => [c.general ? "General (sin camión)" : c.etiqueta, c.viajes, c.valor, c.gastos, c.resultado]),
+    { etiqueta: "Total", columnas: [2, 3, 4, 5] },
   ) + 2;
 
   seccion("INGRESOS POR DESTINO");
@@ -355,7 +358,7 @@ export async function GET(request: NextRequest) {
     const hoja = libro.addWorksheet(categoria === "Diesel" ? "Diésel" : "Repuestos", {
       views: [{ state: "frozen", ySplit: 3 }],
     });
-    titulo(hoja, categoria === "Diesel" ? "DIÉSEL" : "REPUESTOS", rango, 6);
+    titulo(hoja, categoria === "Diesel" ? "DIÉSEL" : "REPUESTOS", rango, 7);
     tabla(
       hoja,
       3,
@@ -366,8 +369,9 @@ export async function GET(request: NextRequest) {
         { titulo: "Descripción", ancho: 34 },
         { titulo: "Costo", ancho: 15, formato: Q, alinear: "right" },
         { titulo: "Pagado por", ancho: 13, alinear: "center" },
+        { titulo: "Camión", ancho: 13, alinear: "center" },
       ],
-      lista.map((g) => [g.anio, g.semana, aFecha(g.fecha), g.descripcion, g.monto, g.pagadoPor]),
+      lista.map((g) => [g.anio, g.semana, aFecha(g.fecha), g.descripcion, g.monto, g.pagadoPor, g.placa ?? "General"]),
       { etiqueta: "Total", columnas: [5] },
     );
     // Como en el Excel original: el año se pinta con el color de quien pagó.

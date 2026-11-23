@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { Estado } from "@/lib/acciones";
 import { ESTATUS_ASIGNADO, ESTATUS_VIAJE } from "@/lib/constantes";
+import { confirmar } from "./confirmar";
 import { ESTILO_ESTATUS, PUNTO_ESTATUS } from "./estatus";
 import { Icono, type NombreIcono } from "./iconos";
 import {
@@ -153,9 +154,12 @@ export function Formulario({
 export function BotonBorrar({
   accion,
   pregunta = "¿Borrar este registro?",
+  detalles,
 }: {
   accion: () => Promise<void>;
   pregunta?: string;
+  /** Datos del registro que se muestran en la confirmación. */
+  detalles?: { etiqueta: string; valor: string }[];
 }) {
   const [pendiente, iniciar] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -169,8 +173,15 @@ export function BotonBorrar({
         aria-label={pendiente ? "Borrando…" : etiqueta}
         aria-busy={pendiente}
         title={etiqueta}
-        onClick={() => {
-          if (!confirm(`${pregunta}\n\nEsta acción no se puede deshacer.`)) return;
+        onClick={async () => {
+          const ok = await confirmar({
+            titulo: pregunta,
+            mensaje: "Esta acción no se puede deshacer.",
+            detalles,
+            confirmar: "Sí, borrar",
+            tono: "peligro",
+          });
+          if (!ok) return;
           setError(null);
           iniciar(async () => {
             try {
@@ -545,14 +556,15 @@ export function EnlaceChofer({
           type="button"
           disabled={pendiente}
           aria-busy={cargando("generar")}
-          onClick={() => {
-            if (
-              !confirm(
-                `¿Crear un enlace nuevo para ${nombre}?\n\nEl enlace actual dejará de funcionar y tendrás que enviarle el nuevo.`,
-              )
-            )
-              return;
-            ejecutar("generar", generar);
+          onClick={async () => {
+            const ok = await confirmar({
+              titulo: `¿Crear un enlace nuevo para ${nombre}?`,
+              mensaje: "El enlace actual dejará de funcionar y tendrás que enviarle el nuevo por WhatsApp.",
+              confirmar: "Crear enlace nuevo",
+              tono: "aviso",
+              icono: "enlace",
+            });
+            if (ok) ejecutar("generar", generar);
           }}
           className={`${claseBotonSecundario} ${alto} disabled:cursor-wait`}
         >
@@ -563,14 +575,15 @@ export function EnlaceChofer({
           type="button"
           disabled={pendiente}
           aria-busy={cargando("quitar")}
-          onClick={() => {
-            if (
-              !confirm(
-                `¿Quitar el acceso de ${nombre} a la app?\n\nSu enlace dejará de funcionar. Puedes crear uno nuevo cuando quieras.`,
-              )
-            )
-              return;
-            ejecutar("quitar", quitar);
+          onClick={async () => {
+            const ok = await confirmar({
+              titulo: `¿Quitar el acceso de ${nombre}?`,
+              mensaje: "Su enlace a la app dejará de funcionar. Puedes crearle uno nuevo cuando quieras.",
+              confirmar: "Quitar acceso",
+              tono: "peligro",
+              icono: "candado",
+            });
+            if (ok) ejecutar("quitar", quitar);
           }}
           className={`${claseBotonPeligro} ${alto} disabled:cursor-wait`}
         >

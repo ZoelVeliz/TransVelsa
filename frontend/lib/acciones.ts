@@ -142,7 +142,16 @@ export async function crearGasto(_: Estado, form: FormData) {
     const fecha = texto(form, "fecha");
     const calculada = anioSemana(fecha);
     const semana = form.get("semana") ? numero(form, "semana") : calculada.semana;
+    // Camión opcional: vacío = gasto "General". Si viene, debe ser un camión real.
+    let camionId: number | null = null;
+    if (String(form.get("camionId") ?? "").trim()) {
+      camionId = numero(form, "camionId");
+      if (!Number.isSafeInteger(camionId)) throw new ErrorCampo("Elige un camión de la lista");
+      const [existe] = await db.select({ id: camiones.id }).from(camiones).where(eq(camiones.id, camionId));
+      if (!existe) throw new ErrorCampo("Ese camión ya no existe. Actualiza la página.");
+    }
     await db.insert(gastos).values({
+      camionId,
       categoria: opcion(form, "categoria", CATEGORIAS_GASTO),
       fecha,
       anio: calculada.anio,
