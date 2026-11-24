@@ -90,11 +90,15 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const camionFiltrado = listaCamiones.find((c) => String(c.id) === filtro.camion);
   const filtroCamion = filtro.camion === GENERAL ? GENERAL : camionFiltrado ? String(camionFiltrado.id) : undefined;
 
-  const condiciones: SQL[] = [];
-  if (filtro.anio) condiciones.push(eq(gastos.anio, filtro.anio));
-  if (filtro.semana) condiciones.push(eq(gastos.semana, filtro.semana));
-  if (filtro.fechaDesde) condiciones.push(gte(gastos.fecha, filtro.fechaDesde));
-  if (filtro.fechaHasta) condiciones.push(lte(gastos.fecha, filtro.fechaHasta));
+  // Periodo (año, semana, fechas): aplica a todo lo de la página.
+  const condicionesPeriodo: SQL[] = [];
+  if (filtro.anio) condicionesPeriodo.push(eq(gastos.anio, filtro.anio));
+  if (filtro.semana) condicionesPeriodo.push(eq(gastos.semana, filtro.semana));
+  if (filtro.fechaDesde) condicionesPeriodo.push(gte(gastos.fecha, filtro.fechaDesde));
+  if (filtro.fechaHasta) condicionesPeriodo.push(lte(gastos.fecha, filtro.fechaHasta));
+
+  // Todos los filtros: cifras de arriba y tablas.
+  const condiciones: SQL[] = [...condicionesPeriodo];
   if (filtro.pagadoPor) condiciones.push(eq(gastos.pagadoPor, filtro.pagadoPor));
   if (filtroCamion === GENERAL) condiciones.push(isNull(gastos.camionId));
   else if (camionFiltrado) condiciones.push(eq(gastos.camionId, camionFiltrado.id));
@@ -105,7 +109,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       .selectDistinct({ anio: gastos.anio, semana: gastos.semana })
       .from(gastos)
       .orderBy(desc(gastos.anio), desc(gastos.semana)),
-    // Totales sobre todo lo filtrado, no solo la página visible.
+    // Totales del periodo agrupados; los filtros de persona y camión se aplican
+    // abajo, para que cada tarjeta ignore el suyo propio (ver más abajo).
     db
       .select({
         categoria: gastos.categoria,
@@ -115,34 +120,46 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         monto: sum(gastos.monto).mapWith(Number),
       })
       .from(gastos)
-      .where(donde)
+      .where(and(...condicionesPeriodo))
       .groupBy(gastos.categoria, gastos.pagadoPor, gastos.camionId),
   ]);
 
-  const sumar = (f: (x: (typeof agrupado)[number]) => boolean, campo: "n" | "monto") =>
-    agrupado.filter(f).reduce((s, x) => s + (x[campo] ?? 0), 0);
+  type Grupo = (typeof agrupado)[number];
+  const coincidePago = (x: Grupo) => !filtro.pagadoPor || x.pagadoPor === filtro.pagadoPor;
+  const coincideCamion = (x: Grupo) =>
+    filtroCamion === GENERAL ? x.camionId === null : camionFiltrado ? x.camionId === camionFiltrado.id : true;
+  const sumarEn = (grupos: Grupo[]) => (f: (x: Grupo) => boolean, campo: "n" | "monto") =>
+    grupos.filter(f).reduce((s, x) => s + (x[campo] ?? 0), 0);
+  // Cifras de arriba y tablas: todos los filtros.
+  const sumar = sumarEn(agrupado.filter((x) => coincidePago(x) && coincideCamion(x)));
+  // "Quién pagó" no aplica su propio filtro de persona, y "Gasto por camión"
+  // no aplica el de camión: así al elegir uno se siguen viendo los demás.
+  const sumarPersonas = sumarEn(agrupado.filter(coincideCamion));
+  const sumarCamiones = sumarEn(agrupado.filter(coincidePago));
   const totalDiesel = sumar((x) => x.categoria === "Diesel", "monto");
   const totalRepuestos = sumar((x) => x.categoria === "Repuestos", "monto");
   const total = totalDiesel + totalRepuestos;
   const nDiesel = sumar((x) => x.categoria === "Diesel", "n");
   const nRepuestos = sumar((x) => x.categoria === "Repuestos", "n");
   const porPersona = Object.fromEntries(
-    RESPONSABLES.map((r) => [r.nombre, sumar((x) => x.pagadoPor === r.nombre, "monto")]),
+    RESPONSABLES.map((r) => [r.nombre, sumarPersonas((x) => x.pagadoPor === r.nombre, "monto")]),
   );
   // Por camión (los sin camión van en "General"). La suma de todos = total.
   const porCamion = [
     ...listaCamiones.map((c) => ({ clave: String(c.id), placa: c.placa as string | null, activo: c.activo })),
     { clave: GENERAL, placa: null, activo: true },
   ].map((c) => {
-    const de = (x: (typeof agrupado)[number]) =>
-      c.clave === GENERAL ? x.camionId === null : String(x.camionId) === c.clave;
+    const de = (x: Grupo) => (c.clave === GENERAL ? x.camionId === null : String(x.camionId) === c.clave);
     return {
       ...c,
-      diesel: sumar((x) => de(x) && x.categoria === "Diesel", "monto"),
-      repuestos: sumar((x) => de(x) && x.categoria === "Repuestos", "monto"),
-      n: sumar(de, "n"),
+      diesel: sumarCamiones((x) => de(x) && x.categoria === "Diesel", "monto"),
+      repuestos: sumarCamiones((x) => de(x) && x.categoria === "Repuestos", "monto"),
+      n: sumarCamiones(de, "n"),
     };
   });
+  // Cada tarjeta calcula sus porcentajes sobre su propio total.
+  const totalPersonas = Object.values(porPersona).reduce((s, v) => s + v, 0);
+  const totalCamiones = porCamion.reduce((s, c) => s + c.diesel + c.repuestos, 0);
 
   // Cada tabla pagina por su cuenta: ?paginaDiesel=2&paginaRepuestos=1
   const claves = ["paginaDiesel", "paginaRepuestos"];
@@ -339,10 +356,10 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           </PanelAlta>
         </Tarjeta>
 
-        <QuienPago sp={sp} porPersona={porPersona} total={total} activo={filtro.pagadoPor} />
+        <QuienPago sp={sp} porPersona={porPersona} total={totalPersonas} activo={filtro.pagadoPor} />
       </div>
 
-      <PorCamion sp={sp} filas={porCamion} total={total} activo={filtroCamion} />
+      <PorCamion sp={sp} filas={porCamion} total={totalCamiones} activo={filtroCamion} />
 
       <BarraHerramientas>
         <Filtros action="/gastos" activos={hayFiltros} plegable>
