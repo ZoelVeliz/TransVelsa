@@ -7,11 +7,14 @@ import {
   borrarViaje,
   cambiarEstatusViaje,
   crearViaje,
+  editarViaje,
+  pagarViaje,
 } from "@/lib/acciones";
 import { ESTATUS_ASIGNADO, ESTATUS_VIAJE } from "@/lib/constantes";
-import { camiones, db, pilotos, tarifas, viajes } from "@/lib/db";
+import { camiones, db, gastos, pilotos, tarifas, viajes } from "@/lib/db";
 import { paginacion, param, paramFecha, paramNumero, type Params } from "@/lib/filtros";
-import { anioSemana, formatoFecha, formatoQ, horaFecha, hoyISO, rangoSemana, cantidad } from "@/lib/formato";
+import { anioSemana, formatoFecha, formatoQ, horaFecha, hoyISO, rangoQuincena, rangoSemana, cantidad } from "@/lib/formato";
+import { BotonEditar, CamposPagoViaje, CamposViaje } from "@/components/dialogos";
 import { BORDE_ESTATUS } from "@/components/estatus";
 import { Paginacion } from "@/components/paginacion";
 import {
@@ -155,12 +158,22 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       producto: viajes.producto,
       estatus: viajes.estatus,
       tarifaFlete: viajes.tarifaFlete,
+      pagoChofer: viajes.pagoChofer,
+      camionId: viajes.camionId,
+      pilotoId: viajes.pilotoId,
+      fechaEntrega: viajes.fechaEntrega,
+      entregaProgramada: viajes.entregaProgramada,
       enRutaEn: viajes.enRutaEn,
       entregadoEn: viajes.entregadoEn,
+      viatico: pilotos.viaticoPorViaje,
+      // Pago por día del viaje (pilotos que cobran diario); null = sin pagar.
+      pagoMonto: gastos.monto,
+      pagoFecha: gastos.fecha,
     })
     .from(viajes)
     .leftJoin(camiones, eq(viajes.camionId, camiones.id))
     .leftJoin(pilotos, eq(viajes.pilotoId, pilotos.id))
+    .leftJoin(gastos, eq(gastos.viajeId, viajes.id))
     .where(donde)
     .orderBy(desc(viajes.fecha), desc(viajes.id))
     .limit(pag.porPagina)
@@ -190,8 +203,56 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       <>
         <SelectEstatus estatus={f.estatus} accion={cambiarEstatusViaje.bind(null, f.id)} />
         <MarcaApp viaje={f} />
+        <MarcaPago viaje={f} />
       </>
     );
+  // Pagar el viaje al piloto el mismo día: solo si tiene piloto, no está
+  // cancelado y aún no se pagó.
+  const sePuedePagar = (f: FilaViaje) =>
+    f.pilotoId !== null && f.pagoMonto === null && f.estatus !== "Por asignar" && f.estatus !== "Cancelado";
+  // Un viaje entregado en una quincena anterior pudo cobrarse ya en esa
+  // liquidación (no se guardan): pagarlo ahora sería doble. Se avisa.
+  const inicioQuincena = rangoQuincena(hoy).desde;
+  const avisoPago = (f: FilaViaje) => {
+    const dia = f.fechaEntrega ?? f.fecha;
+    if (f.estatus !== "Entregado" || dia >= inicioQuincena) return undefined;
+    const q = rangoQuincena(dia);
+    return `Este viaje se entregó en la quincena del ${formatoFecha(q.desde)} al ${formatoFecha(q.hasta)}. Si esa quincena ya se le pagó al piloto, este pago sería doble.`;
+  };
+  // Editar y borrar: en la última columna de la tabla y al pie de cada tarjeta.
+  const acciones = (f: FilaViaje) => (
+    <span className="inline-flex items-center gap-0.5">
+      {sePuedePagar(f) && (
+        <BotonEditar
+          icono="billete"
+          etiqueta={`Pagar el pedido ${f.pedido} a ${f.piloto}`}
+          titulo={`Pagar viaje #${f.pedido}`}
+          descripcion={`A ${f.piloto} · ${f.destino}`}
+          accion={pagarViaje.bind(null, f.id)}
+          textoBoton="Registrar pago"
+        >
+          <CamposPagoViaje hoy={hoy} pagoChofer={f.pagoChofer} viatico={f.viatico ?? 0} aviso={avisoPago(f)} />
+        </BotonEditar>
+      )}
+      <BotonEditar
+        etiqueta={`Editar el pedido ${f.pedido}`}
+        titulo={`Editar pedido #${f.pedido}`}
+        descripcion={`${f.estatus} · Sem. ${f.semana} · ${f.anio}`}
+        accion={editarViaje.bind(null, f.id)}
+      >
+        <CamposViaje viaje={f} camiones={listaCamiones} pilotos={listaPilotos} tarifas={listaTarifas} />
+      </BotonEditar>
+      {/* Un viaje pagado no se borra: primero se borra su pago (si no, el gasto
+          quedaría sin viaje). */}
+      {f.pagoMonto === null && (
+        <BotonBorrar
+          accion={borrarViaje.bind(null, f.id)}
+          pregunta={`¿Borrar el pedido ${f.pedido}?`}
+          detalles={detallesViaje(f)}
+        />
+      )}
+    </span>
+  );
 
   return (
     <>
@@ -243,8 +304,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         ) : (
           <PanelAlta>
             <Formulario accion={crearViaje} textoBoton="Agregar viaje">
-              <Campo etiqueta="Fecha" ancho>
+              <Campo etiqueta="Fecha de carga" ancho>
                 <input name="fecha" type="date" required defaultValue={hoyISO()} className={claseInput} />
+              </Campo>
+              <Campo etiqueta="Entrega (opcional)" ancho>
+                <input name="entregaProgramada" type="date" className={claseInput} />
               </Campo>
               <Campo etiqueta="Pedido">
                 <input
@@ -256,14 +320,16 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 />
               </Campo>
               <Campo etiqueta="Placa">
-                <select name="camionId" required className={claseInput}>
+                <select name="camionId" required defaultValue="" className={claseInput}>
+                  <option value="" disabled>Elige…</option>
                   {listaCamiones.map((c) => (
                     <option key={c.id} value={c.id}>{c.placa}</option>
                   ))}
                 </select>
               </Campo>
               <Campo etiqueta="Piloto" ancho>
-                <select name="pilotoId" required className={claseInput}>
+                <select name="pilotoId" required defaultValue="" className={claseInput}>
+                  <option value="" disabled>Elige…</option>
                   {listaPilotos.map((p) => (
                     <option key={p.id} value={p.id}>{p.nombre}</option>
                   ))}
@@ -280,7 +346,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 </select>
               </Campo>
               <Campo etiqueta="Destino / Producto (tarifa flete)" ancho>
-                <select name="tarifaId" required className={`${claseInput} sm:min-w-80`}>
+                <select name="tarifaId" required defaultValue="" className={`${claseInput} sm:min-w-80`}>
+                  <option value="" disabled>Elige el destino…</option>
                   {listaTarifas.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.destino} / {t.producto} — {formatoQ(t.monto)}
@@ -393,7 +460,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             {/* Tarjetas hasta lg: con el sidebar, la tabla no cabe antes. */}
             <ul className="space-y-2.5 p-3 sm:p-4 lg:hidden">
               {filas.map((f) => (
-                <TarjetaViaje key={f.id} viaje={f} estatus={controlEstatus(f)} />
+                <TarjetaViaje key={f.id} viaje={f} estatus={controlEstatus(f)} acciones={acciones(f)} />
               ))}
               <li>
                 <TotalMovil etiqueta="Total fletes" valor={formatoQ(total)} />
@@ -405,7 +472,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 <thead className={claseThead}>
                   <tr>
                     <th>Pedido</th>
-                    <th>Fecha</th>
+                    <th>Carga</th>
                     <th>Destino / Producto</th>
                     <th>Piloto</th>
                     <th>Placa</th>
@@ -433,6 +500,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                           <span className="block text-xs tabular-nums text-tenue">
                             Sem. {f.semana} · {f.anio}
                           </span>
+                          {f.entregaProgramada && (
+                            <span className="block text-xs tabular-nums text-tenue">
+                              Entrega {formatoFecha(f.entregaProgramada)}
+                            </span>
+                          )}
                         </td>
                         <td className="min-w-44">
                           <span className="block font-medium leading-snug text-tinta">{f.destino}</span>
@@ -466,13 +538,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                             <span className="font-semibold tabular-nums text-tinta">{formatoQ(f.tarifaFlete)}</span>
                           )}
                         </td>
-                        <td className="w-12 text-right">
-                          <BotonBorrar
-                            accion={borrarViaje.bind(null, f.id)}
-                            pregunta={`¿Borrar el pedido ${f.pedido}?`}
-                            detalles={detallesViaje(f)}
-                          />
-                        </td>
+                        <td className="w-32 text-right whitespace-nowrap">{acciones(f)}</td>
                       </tr>
                     );
                   })}
@@ -556,14 +622,45 @@ type FilaViaje = {
   producto: string;
   estatus: Estatus;
   tarifaFlete: number;
+  pagoChofer: number;
+  camionId: number | null;
+  pilotoId: number | null;
+  fechaEntrega: string | null;
+  entregaProgramada: string | null;
   enRutaEn: Date | null;
   entregadoEn: Date | null;
+  viatico: number | null;
+  pagoMonto: number | null;
+  pagoFecha: string | null;
 };
 
-// Si el chofer cambió el estatus actual desde su app, cuándo lo hizo (hora de Guatemala).
+// Viaje ya pagado al piloto por día: cuánto y cuándo.
+function MarcaPago({ viaje: f }: { viaje: FilaViaje }) {
+  if (f.pagoMonto === null) return null;
+  return (
+    <span
+      title="Para borrar este viaje, primero borra su pago en Tarifario y choferes › Pagos por viaje"
+      className="mt-1 inline-flex items-center gap-1 rounded-md bg-green-50 px-1.5 py-0.5 text-[11px] leading-4 font-semibold whitespace-nowrap text-green-800 ring-1 ring-green-200 tabular-nums">
+      <Icono nombre="check" className="size-3" />
+      Pagado {formatoQ(f.pagoMonto)}
+      {f.pagoFecha && <span className="font-normal text-green-700">· {formatoFecha(f.pagoFecha).slice(0, 5)}</span>}
+    </span>
+  );
+}
+
+// Si el chofer cambió el estatus actual desde su app, cuándo lo hizo (hora de
+// Guatemala). Si lo marcó la oficina y se entregó otro día que el programado,
+// ese día (con él se liquida).
 function MarcaApp({ viaje: f }: { viaje: FilaViaje }) {
   const momento = f.estatus === "En ruta" ? f.enRutaEn : f.estatus === "Entregado" ? f.entregadoEn : null;
-  if (!momento) return null;
+  if (!momento) {
+    if (f.estatus !== "Entregado" || !f.fechaEntrega || f.fechaEntrega === f.fecha) return null;
+    return (
+      <span className="mt-1 block text-[11px] leading-4 whitespace-nowrap text-tenue tabular-nums">
+        entregado {formatoFecha(f.fechaEntrega)}
+      </span>
+    );
+  }
   return (
     <span className="mt-1 block text-[11px] leading-4 whitespace-nowrap text-tenue tabular-nums">
       desde la app · {horaFecha(momento)}
@@ -665,7 +762,7 @@ function Dato({ etiqueta, children }: { etiqueta: string; children: ReactNode })
 }
 
 // Tarjeta de un viaje en celular y tableta.
-function TarjetaViaje({ viaje: f, estatus }: { viaje: FilaViaje; estatus: ReactNode }) {
+function TarjetaViaje({ viaje: f, estatus, acciones }: { viaje: FilaViaje; estatus: ReactNode; acciones: ReactNode }) {
   const cancelado = f.estatus === "Cancelado";
   return (
     <li className={`${claseTarjetaMovil} border-l-4 ${BORDE_ESTATUS[f.estatus]} ${cancelado ? "bg-slate-50!" : ""}`}>
@@ -693,11 +790,16 @@ function TarjetaViaje({ viaje: f, estatus }: { viaje: FilaViaje; estatus: ReactN
       </div>
 
       <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 rounded-lg bg-fondo/80 p-3 ring-1 ring-borde/70 ring-inset">
-        <Dato etiqueta="Fecha">
+        <Dato etiqueta="Carga">
           <span className="tabular-nums">{formatoFecha(f.fecha)}</span>
           <span className="block text-xs font-normal tabular-nums text-tenue">
             Sem. {f.semana} · {f.anio}
           </span>
+          {f.entregaProgramada && (
+            <span className="block text-xs font-normal tabular-nums text-tenue">
+              Entrega {formatoFecha(f.entregaProgramada)}
+            </span>
+          )}
         </Dato>
         <Dato etiqueta="Piloto">
           {f.piloto ? (
@@ -726,11 +828,7 @@ function TarjetaViaje({ viaje: f, estatus }: { viaje: FilaViaje; estatus: ReactN
             {formatoQ(f.tarifaFlete)}
           </p>
         </div>
-        <BotonBorrar
-          accion={borrarViaje.bind(null, f.id)}
-          pregunta={`¿Borrar el pedido ${f.pedido}?`}
-          detalles={detallesViaje(f)}
-        />
+        {acciones}
       </div>
     </li>
   );

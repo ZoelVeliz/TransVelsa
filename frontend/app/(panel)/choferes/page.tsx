@@ -1,30 +1,45 @@
-import { and, asc, between, count, desc, eq, sum } from "drizzle-orm";
+import { and, asc, between, count, desc, eq, isNotNull, sum } from "drizzle-orm";
 import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import {
   actualizarMontoTarifa,
   actualizarPagoChoferTarifa,
+  aplicarTarifaAViajes,
+  borrarGasto,
   borrarMovimiento,
   borrarTarifa,
+  cambiarActivoCamion,
+  cambiarActivoPiloto,
   crearCamion,
   crearMovimiento,
   crearPiloto,
   crearTarifa,
+  editarCamion,
+  editarPiloto,
   generarEnlaceChofer,
+  previsualizarTarifa,
   quitarEnlaceChofer,
 } from "@/lib/acciones";
 import { TIPOS_MOVIMIENTO } from "@/lib/constantes";
 import {
   camiones,
   db,
+  gastos,
   movimientosPiloto,
   pilotos,
   tarifas,
   viajes,
 } from "@/lib/db";
-import { paramFecha, type Params } from "@/lib/filtros";
-import { calcularLiquidacion } from "@/lib/liquidacion";
+import { paginacion, paramFecha, type Params } from "@/lib/filtros";
+import {
+  calcularLiquidacion,
+  descuentosPorPiloto,
+  movimientosEntreFechas,
+  pilotosConRecibo,
+  SIN_VIAJES,
+  viajesEntregadosPorPiloto,
+} from "@/lib/liquidacion";
 import {
   cantidad,
   formatoFecha,
@@ -40,6 +55,8 @@ import {
   Formulario,
   MontoEditable,
 } from "@/components/interactivos";
+import { AplicarTarifa, BotonActivo, BotonEditar } from "@/components/dialogos";
+import { Paginacion } from "@/components/paginacion";
 import {
   Avatar,
   Campo,
@@ -122,31 +139,73 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     pedidaA && pedidaB ? [pedidaA, pedidaB] : [quincena.desde, quincena.hasta];
   const [desde, hasta] = fechaA <= fechaB ? [fechaA, fechaB] : [fechaB, fechaA];
 
-  const [listaPilotos, listaCamiones, listaTarifas, viajesPorPiloto, movimientos] =
+  // Tarifario y adelantos/préstamos se traen por páginas; pilotos y camiones
+  // son pocos (la flota) y se usan completos en los selectores.
+  const enPeriodo = movimientosEntreFechas(desde, hasta);
+  // Pagos por viaje (gasto "Pago piloto" de un viaje) hechos en el periodo.
+  const pagosEnPeriodo = and(isNotNull(gastos.viajeId), between(gastos.fecha, desde, hasta));
+  const [listaPilotos, listaCamiones, [{ nTarifas }], viajesDe, descuentosDe, [resumenMovs], [resumenPagos]] =
     await Promise.all([
       db.select().from(pilotos).orderBy(asc(pilotos.nombre)),
       db.select().from(camiones).orderBy(asc(camiones.placa)),
-      db.select().from(tarifas).orderBy(asc(tarifas.destino), asc(tarifas.producto)),
+      db.select({ nTarifas: count() }).from(tarifas),
+      // Viajes entregados en el periodo (por su día de entrega), ya sumados.
+      viajesEntregadosPorPiloto(desde, hasta),
+      // Liquidación: adelantos y préstamos ya sumados por piloto en la base.
+      descuentosPorPiloto(enPeriodo),
       db
-        .select({
-          pilotoId: viajes.pilotoId,
-          cantidadViajes: count(),
-          pagoViajes: sum(viajes.pagoChofer).mapWith(Number),
-        })
-        .from(viajes)
-        .where(
-          and(
-            between(viajes.fecha, desde, hasta),
-            eq(viajes.estatus, "Entregado"),
-          ),
-        )
-        .groupBy(viajes.pilotoId),
-      db
-        .select()
+        .select({ n: count(), monto: sum(movimientosPiloto.monto).mapWith(Number) })
         .from(movimientosPiloto)
-        .where(between(movimientosPiloto.fecha, desde, hasta))
-        .orderBy(desc(movimientosPiloto.fecha)),
+        .where(enPeriodo),
+      db
+        .select({ n: count(), monto: sum(gastos.monto).mapWith(Number) })
+        .from(gastos)
+        .where(pagosEnPeriodo),
     ]);
+
+  // Páginas: ?paginaTarifas=2 y ?paginaAdelantos=3 (cada lista por su cuenta).
+  const pagTarifas = paginacion(sp, "paginaTarifas");
+  const pagMovs = paginacion(sp, "paginaAdelantos");
+  const pagPagos = paginacion(sp, "paginaPagos");
+  const { porPagina } = pagTarifas;
+  const acotar = (p: number, n: number) => Math.min(p, Math.max(1, Math.ceil(n / porPagina)));
+  const paginaTarifas = acotar(pagTarifas.pagina, nTarifas);
+  const paginaMovs = acotar(pagMovs.pagina, resumenMovs.n);
+  const paginaPagos = acotar(pagPagos.pagina, resumenPagos.n);
+  const [listaTarifas, movimientos, pagosViaje] = await Promise.all([
+    db
+      .select()
+      .from(tarifas)
+      .orderBy(asc(tarifas.destino), asc(tarifas.producto))
+      .limit(porPagina)
+      .offset((paginaTarifas - 1) * porPagina),
+    db
+      .select()
+      .from(movimientosPiloto)
+      .where(enPeriodo)
+      .orderBy(desc(movimientosPiloto.fecha), desc(movimientosPiloto.id))
+      .limit(porPagina)
+      .offset((paginaMovs - 1) * porPagina),
+    db
+      .select({
+        id: gastos.id,
+        fecha: gastos.fecha,
+        monto: gastos.monto,
+        pagadoPor: gastos.pagadoPor,
+        pedido: viajes.pedido,
+        destino: viajes.destino,
+        estatus: viajes.estatus,
+        piloto: pilotos.nombre,
+      })
+      .from(gastos)
+      .innerJoin(viajes, eq(gastos.viajeId, viajes.id))
+      .leftJoin(pilotos, eq(viajes.pilotoId, pilotos.id))
+      .where(pagosEnPeriodo)
+      .orderBy(desc(gastos.fecha), desc(gastos.id))
+      .limit(porPagina)
+      .offset((paginaPagos - 1) * porPagina),
+  ]);
+  const clavesPagina = ["paginaTarifas", "paginaAdelantos", "paginaPagos"];
 
 
   const appChoferes = urlAppChoferes();
@@ -161,23 +220,65 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     />
   );
 
-  const pilotosActivos = listaPilotos.filter((p) => p.activo);
-  const liquidaciones = pilotosActivos.map((p) => {
-    const movs = movimientos.filter((m) => m.pilotoId === p.id);
-    const datosViajes = viajesPorPiloto.find((v) => v.pilotoId === p.id) ?? {
-      cantidadViajes: 0,
-      pagoViajes: 0,
-    };
-    return { piloto: p, movimientos: movs, calculo: calcularLiquidacion(p, datosViajes, movs) };
+  // Activos, más los inactivos que tuvieron viajes o descuentos en el periodo.
+  const liquidaciones = pilotosConRecibo(listaPilotos, viajesDe, descuentosDe).map((p) => {
+    const datosViajes = viajesDe(p.id) ?? SIN_VIAJES;
+    return { piloto: p, calculo: calcularLiquidacion(p, datosViajes, descuentosDe(p.id)) };
   });
+  const pilotosActivos = listaPilotos.filter((p) => p.activo);
   const totalLiquido = liquidaciones.reduce((s, l) => s + l.calculo.liquido, 0);
   const totalViajes = liquidaciones.reduce((s, l) => s + l.calculo.cantidadViajes, 0);
   const totalDescuentos = liquidaciones.reduce(
-    (s, l) => s + l.calculo.adelantos + l.calculo.prestamos,
+    (s, l) => s + l.calculo.adelantos + l.calculo.prestamos + l.calculo.pagadoPorViaje,
     0,
   );
   const rango = textoRango(desde, hasta);
   const semana = rangoSemana(hoy);
+  const aplicarTarifa = (t: typeof tarifas.$inferSelect) => (
+    <AplicarTarifa
+      destino={t.destino}
+      producto={t.producto}
+      monto={t.monto}
+      pagoChofer={t.pagoChofer}
+      desde={desde}
+      hasta={hasta}
+      previsualizar={previsualizarTarifa.bind(null, t.id)}
+      aplicar={aplicarTarifaAViajes.bind(null, t.id)}
+    />
+  );
+  const accionesPiloto = (p: typeof pilotos.$inferSelect) => (
+    <div className="flex flex-wrap gap-2">
+      <BotonEditar
+        texto="Editar"
+        etiqueta={`Editar a ${p.nombre}`}
+        titulo={`Editar a ${p.nombre}`}
+        descripcion="El viático y la base se usan al calcular cualquier liquidación, también la de periodos anteriores si la vuelves a consultar."
+        accion={editarPiloto.bind(null, p.id)}
+      >
+        <div className="col-span-2">
+          <Campo etiqueta="Nombre">
+            <input name="nombre" required defaultValue={p.nombre} autoComplete="off" autoCapitalize="words" className={claseInput} />
+          </Campo>
+        </div>
+        <Campo etiqueta="Viático por viaje">
+          <EntradaQ>
+            <input name="viaticoPorViaje" type="number" inputMode="decimal" step="0.01" min="0" required defaultValue={p.viaticoPorViaje} className={claseEntradaQ} />
+          </EntradaQ>
+        </Campo>
+        <Campo etiqueta="Base">
+          <EntradaQ>
+            <input name="base" type="number" inputMode="decimal" step="0.01" min="0" required defaultValue={p.base} className={claseEntradaQ} />
+          </EntradaQ>
+        </Campo>
+      </BotonEditar>
+      <BotonActivo
+        activo={p.activo}
+        nombre={p.nombre}
+        accion={cambiarActivoPiloto.bind(null, p.id, !p.activo)}
+        consecuencia="No aparecerá para viajes nuevos ni adelantos y su enlace a la app dejará de abrir. Sus viajes pendientes siguen asignados: cámbialos con Editar si hace falta."
+      />
+    </div>
+  );
   const atajos = [
     { texto: "Esta quincena", corto: "Quincena", ...quincena },
     { texto: "Quincena anterior", corto: "Anterior", ...rangoQuincena(hoy, -1) },
@@ -267,8 +368,10 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           )}
 
           <Nota>
-            Solo cuentan los viajes <b>Entregados</b>; cada uno se paga según el tarifario de su
-            destino. Adelantos y préstamos se descuentan según su fecha.
+            Solo cuentan los viajes <b>Entregados</b>, en el periodo del <b>día en que se entregaron</b>;
+            cada uno se paga según el tarifario de su destino. Adelantos y préstamos se descuentan
+            según su fecha, y los viajes que ya se pagaron por día (botón Pagar en Viajes) se
+            descuentan para no pagarlos dos veces.
           </Nota>
 
           <div className={liquidaciones.length === 1 ? "grid items-start gap-5 lg:grid-cols-2" : "space-y-5"}>
@@ -280,7 +383,6 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             <Recibo
               piloto={liquidaciones[0].piloto}
               calculo={liquidaciones[0].calculo}
-              movimientos={liquidaciones[0].movimientos}
               rango={rango}
             />
           ) : (
@@ -290,7 +392,6 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                   key={l.piloto.id}
                   piloto={l.piloto}
                   calculo={l.calculo}
-                  movimientos={l.movimientos}
                   rango={rango}
                 />
               ))}
@@ -299,14 +400,16 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
 
           {listaPilotos.length > 0 && (
             <div className="space-y-5">
+            {pilotosActivos.length > 0 && (
             <PanelAlta
               titulo="Registrar adelanto o préstamo"
               descripcion="Se descuenta de la liquidación del periodo en que cae su fecha."
             >
               <Formulario accion={crearMovimiento} textoBoton="Registrar">
                 <Campo etiqueta="Piloto">
-                  <select name="pilotoId" className={`${claseInput} sm:min-w-40`}>
-                    {listaPilotos.map((p) => (
+                  <select name="pilotoId" required defaultValue="" className={`${claseInput} sm:min-w-40`}>
+                    <option value="" disabled>Elige…</option>
+                    {pilotosActivos.map((p) => (
                       <option key={p.id} value={p.id}>{p.nombre}</option>
                     ))}
                   </select>
@@ -342,7 +445,42 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 </Campo>
               </Formulario>
             </PanelAlta>
-            <ListaMovimientos movimientos={movimientos} pilotos={listaPilotos} rango={rango} />
+            )}
+            <ListaMovimientos
+              movimientos={movimientos}
+              pilotos={listaPilotos}
+              rango={rango}
+              total={resumenMovs.n}
+              monto={resumenMovs.monto ?? 0}
+              paginacion={
+                <Paginacion
+                  ruta="/choferes"
+                  sp={sp}
+                  total={resumenMovs.n}
+                  pagina={paginaMovs}
+                  porPagina={porPagina}
+                  clave="paginaAdelantos"
+                  reiniciar={clavesPagina}
+                />
+              }
+            />
+            <ListaPagosViaje
+              pagos={pagosViaje}
+              rango={rango}
+              total={resumenPagos.n}
+              monto={resumenPagos.monto ?? 0}
+              paginacion={
+                <Paginacion
+                  ruta="/choferes"
+                  sp={sp}
+                  total={resumenPagos.n}
+                  pagina={paginaPagos}
+                  porPagina={porPagina}
+                  clave="paginaPagos"
+                  reiniciar={clavesPagina}
+                />
+              }
+            />
             </div>
           )}
           </div>
@@ -353,9 +491,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         titulo="Tarifario"
         icono="pin"
         flush
-        extra={listaTarifas.length > 0 ? <Pastilla>{listaTarifas.length}</Pastilla> : undefined}
+        extra={nTarifas > 0 ? <Pastilla>{nTarifas}</Pastilla> : undefined}
       >
-        {listaTarifas.length === 0 ? (
+        {nTarifas === 0 ? (
           <Vacio icono="pin" titulo="Sin tarifas">
             Agrega el primer destino con el formulario de abajo.
           </Vacio>
@@ -375,7 +513,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                         <p className="text-xs leading-5 text-tenue wrap-break-word">{t.producto}</p>
                       </div>
                     </div>
-                    <span className="-mt-1 -mr-1 shrink-0">
+                    <span className="-mt-1 -mr-1 flex shrink-0">
+                      {aplicarTarifa(t)}
                       <BotonBorrar
                         accion={borrarTarifa.bind(null, t.id)}
                         pregunta={`¿Borrar la tarifa a ${t.destino} (${t.producto})?`}
@@ -411,7 +550,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     <th>Producto</th>
                     <th className="text-right">Tarifa flete</th>
                     <th className="text-right">Pago chofer</th>
-                    <th className="w-12">
+                    <th className="w-24">
                       <span className="sr-only">Acciones</span>
                     </th>
                   </tr>
@@ -442,7 +581,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                           accion={actualizarPagoChoferTarifa.bind(null, t.id)}
                         />
                       </td>
-                      <td className="w-12 text-right">
+                      <td className="w-24 text-right whitespace-nowrap">
+                        {aplicarTarifa(t)}
                         <BotonBorrar
                           accion={borrarTarifa.bind(null, t.id)}
                           pregunta={`¿Borrar la tarifa a ${t.destino} (${t.producto})?`}
@@ -453,6 +593,15 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 </tbody>
               </table>
             </div>
+            <Paginacion
+              ruta="/choferes"
+              sp={sp}
+              total={nTarifas}
+              pagina={paginaTarifas}
+              porPagina={porPagina}
+              clave="paginaTarifas"
+              reiniciar={clavesPagina}
+            />
           </>
         )}
         <div className="space-y-3 border-t border-borde p-4 sm:p-5">
@@ -494,7 +643,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
               </Campo>
             </Formulario>
           </PanelAlta>
-          <Nota tono="ayuda">Cambiar la tarifa o el pago al chofer solo afecta a los viajes nuevos.</Nota>
+          <Nota tono="ayuda">
+            Cambiar la tarifa o el pago al chofer solo afecta a los viajes nuevos. Para corregir viajes ya
+            registrados usa el botón <Icono nombre="recargar" className="inline size-3.5 align-[-2px]" /> de
+            cada tarifa.
+          </Nota>
         </div>
       </Tarjeta>
 
@@ -536,7 +689,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                         </div>
                       </dl>
                     </div>
-                    {controlEnlace(p)}
+                    {p.activo && controlEnlace(p)}
+                    {accionesPiloto(p)}
                   </li>
                 ))}
               </ul>
@@ -563,8 +717,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                         <td className="whitespace-nowrap text-right font-medium tabular-nums">{formatoQ(p.base)}</td>
                       </tr>
                       <tr>
-                        <td colSpan={3} className="pt-0! pb-3.5!">
-                          {controlEnlace(p)}
+                        <td colSpan={3} className="space-y-3 pt-0! pb-3.5!">
+                          {p.activo && controlEnlace(p)}
+                          {accionesPiloto(p)}
                         </td>
                       </tr>
                     </tbody>
@@ -625,13 +780,46 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 {listaCamiones.map((c) => (
                   <li
                     key={c.id}
-                    className="flex flex-col items-center gap-2.5 rounded-interno bg-linear-to-b from-white to-fondo px-3 pt-3.5 pb-3 ring-1 ring-borde"
+                    className={`flex flex-col items-center gap-2.5 rounded-interno px-3 pt-3.5 pb-3 ring-1 ring-borde ${c.activo ? "bg-linear-to-b from-white to-fondo" : "bg-fondo"}`}
                   >
                     <PlacaGuatemala placa={c.placa} />
-                    <span className="inline-flex items-center gap-1.5 text-xs text-tenue">
-                      <Icono nombre="camion" className="size-3.5 text-suave" />
-                      Camión
-                    </span>
+                    {c.activo ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-tenue">
+                        <Icono nombre="camion" className="size-3.5 text-suave" />
+                        Camión
+                      </span>
+                    ) : (
+                      <Insignia>Inactivo</Insignia>
+                    )}
+                    <div className="flex flex-col items-center gap-1.5">
+                      <BotonEditar
+                        texto="Editar"
+                        etiqueta={`Editar el camión ${c.placa}`}
+                        titulo={`Editar camión ${c.placa}`}
+                        descripcion="La placa nueva se ve también en los viajes y gastos que ya tiene."
+                        accion={editarCamion.bind(null, c.id)}
+                      >
+                        <div className="col-span-2">
+                          <Campo etiqueta="Placa">
+                            <input
+                              name="placa"
+                              required
+                              defaultValue={c.placa}
+                              autoComplete="off"
+                              autoCapitalize="characters"
+                              spellCheck={false}
+                              className={`${claseInput} font-mono tracking-wider uppercase`}
+                            />
+                          </Campo>
+                        </div>
+                      </BotonEditar>
+                      <BotonActivo
+                        activo={c.activo}
+                        nombre={`el camión ${c.placa}`}
+                        accion={cambiarActivoCamion.bind(null, c.id, !c.activo)}
+                        consecuencia="No aparecerá para viajes ni gastos nuevos. Sus viajes pendientes siguen asignados: cámbialos con Editar si hace falta."
+                      />
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -700,16 +888,15 @@ function LineaRecibo({
 function Recibo({
   piloto,
   calculo,
-  movimientos,
   rango,
 }: {
   piloto: typeof pilotos.$inferSelect;
   rango: string;
   calculo: ReturnType<typeof calcularLiquidacion>;
-  movimientos: (typeof movimientosPiloto.$inferSelect)[];
 }) {
-  const { cantidadViajes, pagoViajes, viaticos, total, adelantos, prestamos, liquido } = calculo;
-  const descuentos = adelantos + prestamos;
+  const { cantidadViajes, pagoViajes, viaticos, total, adelantos, prestamos, viajesPagados, pagadoPorViaje, liquido } =
+    calculo;
+  const descuentos = adelantos + prestamos + pagadoPorViaje;
   const pct = (v: number) => (total > 0 ? Math.min(100, Math.max(0, (v / total) * 100)) : 0);
   const negativo = liquido < 0;
   const descuento = (monto: number) =>
@@ -728,7 +915,14 @@ function Recibo({
         <div aria-hidden className="franjas-diagonales absolute inset-y-0 right-0 -z-10 w-2/3 opacity-70" />
         <Avatar nombre={piloto.nombre} oscuro />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate font-display text-lg leading-tight font-semibold tracking-tight">{piloto.nombre}</h3>
+          <h3 className="flex items-center gap-2 font-display text-lg leading-tight font-semibold tracking-tight">
+            <span className="truncate">{piloto.nombre}</span>
+            {!piloto.activo && (
+              <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tracking-normal text-plata ring-1 ring-white/20">
+                Inactivo
+              </span>
+            )}
+          </h3>
           <p className="mt-0.5 text-xs leading-snug text-plata">
             <span className="tabular-nums">{cantidad(cantidadViajes, "viaje entregado", "viajes entregados")}</span>
             {" · "}
@@ -763,6 +957,14 @@ function Recibo({
         <dl className="mt-1">
           <LineaRecibo etiqueta="Adelanto de viático">{descuento(adelantos)}</LineaRecibo>
           <LineaRecibo etiqueta="Descuento de préstamo">{descuento(prestamos)}</LineaRecibo>
+          {viajesPagados > 0 && (
+            <LineaRecibo
+              etiqueta="Ya pagado por viaje"
+              detalle={`${viajesPagados} de ${cantidad(cantidadViajes, "viaje", "viajes")} pagados el día`}
+            >
+              {descuento(pagadoPorViaje)}
+            </LineaRecibo>
+          )}
         </dl>
 
         {total > 0 && descuentos > 0 && (
@@ -816,44 +1018,29 @@ function Recibo({
         </div>
       </div>
 
-      {movimientos.length > 0 && (
-        <details className="group border-t border-borde">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-tenue transition-colors hover:bg-fondo hover:text-tinta focus-visible:ring-2 focus-visible:ring-marca focus-visible:outline-none focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex items-center gap-2">
-              <Icono nombre="lista" className="size-4" />
-              <span>
-                <span className="group-open:hidden">Ver </span>
-                <span className="hidden group-open:inline">Ocultar </span>
-                {cantidad(movimientos.length, "adelanto o préstamo", "adelantos y préstamos")}
-              </span>
-            </span>
-            <Icono nombre="chevron" className="size-4 shrink-0 transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" />
-          </summary>
-          <ul className="divide-y divide-borde border-t border-borde bg-fondo/60">
-            {movimientos.map((m) => {
-              const adelanto = m.tipo === "Adelanto";
-              return (
-                <li key={m.id} className="group flex items-center gap-2 py-1.5 pr-2 pl-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <Insignia tono={adelanto ? "alerta" : "peligro"}>{adelanto ? "Adelanto" : "Préstamo"}</Insignia>
-                      <span className="text-xs text-tenue tabular-nums">{formatoFecha(m.fecha)}</span>
-                    </div>
-                    {m.descripcion && <p className="mt-0.5 truncate text-xs text-tenue">{m.descripcion}</p>}
-                  </div>
-                  <Monto valor={m.monto} tipo="salida" className="shrink-0 text-sm font-medium" />
-                  <span className="shrink-0">
-                    <BotonBorrar
-                      accion={borrarMovimiento.bind(null, m.id)}
-                      pregunta={`¿Borrar este ${adelanto ? "adelanto" : "préstamo"}?`}
-                      detalles={detallesMovimiento(m, piloto.nombre)}
-                    />
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </details>
+      {adelantos + prestamos > 0 && (
+        <a
+          href="#adelantos"
+          className="flex min-h-11 items-center justify-between gap-2 border-t border-borde px-4 py-2.5 text-xs font-semibold text-tenue transition-colors hover:bg-white/70 hover:text-tinta focus-visible:ring-2 focus-visible:ring-marca focus-visible:outline-none focus-visible:ring-inset"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Icono nombre="lista" className="size-4" />
+            Ver o borrar adelantos y préstamos
+          </span>
+          <Icono nombre="chevronDer" className="size-4 shrink-0" />
+        </a>
+      )}
+      {viajesPagados > 0 && (
+        <a
+          href="#pagos-viaje"
+          className="flex min-h-11 items-center justify-between gap-2 border-t border-borde px-4 py-2.5 text-xs font-semibold text-tenue transition-colors hover:bg-white/70 hover:text-tinta focus-visible:ring-2 focus-visible:ring-marca focus-visible:outline-none focus-visible:ring-inset"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Icono nombre="billete" className="size-4" />
+            Ver pagos por viaje
+          </span>
+          <Icono nombre="chevronDer" className="size-4 shrink-0" />
+        </a>
       )}
     </article>
   );
@@ -878,24 +1065,35 @@ function ListaMovimientos({
   movimientos,
   pilotos: lista,
   rango,
+  total,
+  monto,
+  paginacion,
 }: {
+  /** Solo la página visible. */
   movimientos: Movimiento[];
   pilotos: (typeof pilotos.$inferSelect)[];
   rango: string;
+  /** Cuántos hay en todo el periodo y cuánto suman (no solo esta página). */
+  total: number;
+  monto: number;
+  paginacion: ReactNode;
 }) {
   const nombreDe = (id: number) => lista.find((p) => p.id === id)?.nombre ?? "Piloto";
-  const total = movimientos.reduce((s, m) => s + m.monto, 0);
   return (
-    <section aria-labelledby="titulo-movimientos" className="overflow-hidden rounded-interno bg-white/50 ring-1 ring-borde ring-inset">
+    <section
+      id="adelantos"
+      aria-labelledby="titulo-movimientos"
+      className="overflow-hidden rounded-interno bg-white/50 ring-1 ring-borde ring-inset"
+    >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-borde px-4 py-3">
         <div>
           <h3 id="titulo-movimientos" className="flex items-center gap-2 font-display text-[15px] font-semibold tracking-tight text-tinta">
             Adelantos y préstamos
-            <Pastilla>{movimientos.length}</Pastilla>
+            <Pastilla>{total}</Pastilla>
           </h3>
           <p className="text-xs text-tenue">Del periodo {rango} · cambia las fechas arriba para ver otros</p>
         </div>
-        {movimientos.length > 0 && <Monto valor={total} tipo="salida" className="text-sm" />}
+        {total > 0 && <Monto valor={monto} tipo="salida" className="text-sm" />}
       </header>
       {movimientos.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-tenue">No hay adelantos ni préstamos en este periodo.</p>
@@ -928,6 +1126,97 @@ function ListaMovimientos({
           })}
         </ul>
       )}
+      {paginacion}
+    </section>
+  );
+}
+
+type PagoViaje = {
+  id: number;
+  fecha: string;
+  monto: number;
+  pagadoPor: string;
+  pedido: string;
+  destino: string;
+  estatus: (typeof viajes.$inferSelect)["estatus"];
+  piloto: string | null;
+};
+
+// Viajes pagados por día en el periodo (por la fecha del pago). Borrar un pago
+// borra su gasto y el viaje vuelve a quedar sin pagar (y a cobrarse en la quincena).
+function ListaPagosViaje({
+  pagos,
+  rango,
+  total,
+  monto,
+  paginacion,
+}: {
+  /** Solo la página visible. */
+  pagos: PagoViaje[];
+  rango: string;
+  /** Cuántos hay en todo el periodo y cuánto suman (no solo esta página). */
+  total: number;
+  monto: number;
+  paginacion: ReactNode;
+}) {
+  return (
+    <section
+      id="pagos-viaje"
+      aria-labelledby="titulo-pagos-viaje"
+      className="overflow-hidden rounded-interno bg-white/50 ring-1 ring-borde ring-inset"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-borde px-4 py-3">
+        <div>
+          <h3 id="titulo-pagos-viaje" className="flex items-center gap-2 font-display text-[15px] font-semibold tracking-tight text-tinta">
+            Pagos por viaje
+            <Pastilla>{total}</Pastilla>
+          </h3>
+          <p className="text-xs text-tenue">
+            Pagados el día en el periodo {rango} · se registran con el botón Pagar de cada viaje
+          </p>
+        </div>
+        {total > 0 && <Monto valor={monto} tipo="salida" className="text-sm" />}
+      </header>
+      {pagos.length === 0 ? (
+        <p className="px-4 py-6 text-center text-sm text-tenue">No se pagaron viajes por día en este periodo.</p>
+      ) : (
+        <ul className="divide-y divide-borde">
+          {pagos.map((p) => {
+            const piloto = p.piloto ?? "Piloto";
+            return (
+              <li key={p.id} className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/70">
+                <Avatar nombre={piloto} />
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <span className="font-medium text-tinta">{piloto}</span>
+                    <span className="font-mono text-xs font-semibold text-tenue">#{p.pedido}</span>
+                    {p.estatus !== "Entregado" && (
+                      <Insignia tono={p.estatus === "Cancelado" ? "peligro" : "alerta"}>{p.estatus}</Insignia>
+                    )}
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-tenue">
+                    <span className="tabular-nums">{formatoFecha(p.fecha)}</span> · {p.destino} · pagó {p.pagadoPor}
+                  </p>
+                </div>
+                <Monto valor={p.monto} tipo="salida" className="shrink-0 text-sm" />
+                <BotonBorrar
+                  accion={borrarGasto.bind(null, p.id)}
+                  pregunta={`¿Borrar el pago del pedido ${p.pedido} a ${piloto}?`}
+                  detalles={[
+                    { etiqueta: "Piloto", valor: piloto },
+                    { etiqueta: "Viaje", valor: `#${p.pedido} · ${p.destino}` },
+                    { etiqueta: "Fecha del pago", valor: formatoFecha(p.fecha) },
+                    { etiqueta: "Pagó", valor: p.pagadoPor },
+                    { etiqueta: "Monto", valor: formatoQ(p.monto) },
+                    { etiqueta: "Después", valor: "Se borra su gasto y el viaje queda sin pagar" },
+                  ]}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {paginacion}
     </section>
   );
 }

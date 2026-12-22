@@ -1,7 +1,7 @@
 "use server";
 
 import { randomBytes } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, between, count, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import {
   CATEGORIAS_GASTO,
@@ -20,21 +20,51 @@ import {
   tarifas,
   viajes,
 } from "./db";
-import { anioSemana } from "./formato";
+import { anioSemana, hoyISO } from "./formato";
+import { fechaLiquidacion } from "./liquidacion";
 import { exigirSesion, SinSesion } from "./sesion";
 
 export type Estado = { error?: string; ok?: boolean };
 
-function texto(form: FormData, campo: string) {
+// `nombre` es como se llama el campo en pantalla (para el mensaje de error).
+function texto(form: FormData, campo: string, nombre = campo) {
   const valor = String(form.get(campo) ?? "").trim();
-  if (!valor) throw new ErrorCampo(`Falta el campo "${campo}"`);
+  if (!valor) throw new ErrorCampo(`Falta el campo "${nombre}"`);
   return valor;
 }
 
-function numero(form: FormData, campo: string) {
-  const valor = Number(texto(form, campo));
+function numero(form: FormData, campo: string, nombre = campo) {
+  const valor = Number(texto(form, campo, nombre));
   if (!Number.isFinite(valor) || valor < 0)
-    throw new ErrorCampo(`"${campo}" debe ser un número válido`);
+    throw new ErrorCampo(`"${nombre}" debe ser un número válido`);
+  return valor;
+}
+
+// Fecha AAAA-MM-DD que exista en el calendario (rechaza 2026-02-30).
+function esFecha(valor: unknown): valor is string {
+  if (typeof valor !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+  const [a, m, d] = valor.split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d)).toISOString().slice(0, 10) === valor;
+}
+
+function fecha(form: FormData, campo: string, nombre = campo) {
+  const valor = texto(form, campo, nombre);
+  if (!esFecha(valor)) throw new ErrorCampo(`"${nombre}" no es una fecha válida`);
+  return valor;
+}
+
+// Entrega programada (opcional): vacía = null; si viene, no antes de la carga.
+function entregaProgramada(form: FormData, carga: string) {
+  if (!String(form.get("entregaProgramada") ?? "").trim()) return null;
+  const valor = fecha(form, "entregaProgramada", "Entrega programada");
+  if (valor < carga) throw new ErrorCampo("La entrega programada no puede ser antes de la fecha de carga");
+  return valor;
+}
+
+// Id de un select (camión, piloto, tarifa): entero positivo.
+function id(form: FormData, campo: string, nombre = campo) {
+  const valor = Number(texto(form, campo, nombre));
+  if (!Number.isSafeInteger(valor) || valor <= 0) throw new ErrorCampo(`Elige ${nombre} de la lista`);
   return valor;
 }
 
@@ -70,20 +100,43 @@ async function ejecutar(fn: () => Promise<unknown>): Promise<Estado> {
 
 // ---- Viajes ----
 
+// Camión y piloto existen y están activos. En una edición se acepta el que el
+// viaje ya tenía aunque se haya desactivado después.
+async function exigirActivos(
+  camionId: number,
+  pilotoId: number,
+  actuales: { camionId: number | null; pilotoId: number | null } = { camionId: null, pilotoId: null },
+) {
+  const [[camion], [piloto]] = await Promise.all([
+    db.select({ activo: camiones.activo }).from(camiones).where(eq(camiones.id, camionId)),
+    db.select({ activo: pilotos.activo }).from(pilotos).where(eq(pilotos.id, pilotoId)),
+  ]);
+  if (!camion || !piloto) throw new ErrorCampo("Ese camión o piloto ya no existe. Actualiza la página.");
+  if (!camion.activo && camionId !== actuales.camionId)
+    throw new ErrorCampo("Ese camión está desactivado. Actívalo en Tarifario y choferes o elige otro.");
+  if (!piloto.activo && pilotoId !== actuales.pilotoId)
+    throw new ErrorCampo("Ese piloto está desactivado. Actívalo en Tarifario y choferes o elige otro.");
+}
+
 export async function crearViaje(_: Estado, form: FormData) {
   return ejecutar(async () => {
-    const fecha = texto(form, "fecha");
+    const dia = fecha(form, "fecha", "Fecha de carga");
+    const entrega = entregaProgramada(form, dia);
     const [tarifa] = await db
       .select()
       .from(tarifas)
-      .where(eq(tarifas.id, numero(form, "tarifaId")));
+      .where(eq(tarifas.id, id(form, "tarifaId", "el destino")));
     if (!tarifa) throw new ErrorCampo("Selecciona un destino del tarifario");
+    const camionId = id(form, "camionId", "la placa");
+    const pilotoId = id(form, "pilotoId", "el piloto");
+    await exigirActivos(camionId, pilotoId);
     await db.insert(viajes).values({
-      pedido: texto(form, "pedido"),
-      fecha,
-      ...anioSemana(fecha),
-      camionId: numero(form, "camionId"),
-      pilotoId: numero(form, "pilotoId"),
+      pedido: texto(form, "pedido", "Pedido"),
+      fecha: dia,
+      ...anioSemana(dia),
+      entregaProgramada: entrega,
+      camionId,
+      pilotoId,
       planta: texto(form, "planta"),
       destino: tarifa.destino,
       producto: tarifa.producto,
@@ -94,18 +147,93 @@ export async function crearViaje(_: Estado, form: FormData) {
   });
 }
 
-// Da camión y piloto a un viaje "Por asignar" y lo deja Programado. El WHERE
-// exige que siga por asignar: si otra persona ya lo asignó, no se pisa.
-export async function asignarViaje(id: number, _: Estado, form: FormData) {
+// Corrige un viaje ya registrado: fecha, pedido, planta, destino, montos y,
+// si ya tiene asignación, camión y piloto. Si es Entregado, también el día de
+// entrega (con el que se liquida). El WHERE exige que el estatus siga siendo el
+// que se leyó: si el chofer lo cambió mientras tanto, no se pisa.
+export async function editarViaje(viajeId: number, _: Estado, form: FormData) {
   return ejecutar(async () => {
+    if (!Number.isSafeInteger(viajeId)) throw new ErrorCampo("Este viaje ya no existe. Actualiza la página.");
+    const [actual] = await db
+      .select({ estatus: viajes.estatus, camionId: viajes.camionId, pilotoId: viajes.pilotoId })
+      .from(viajes)
+      .where(eq(viajes.id, viajeId));
+    if (!actual) throw new ErrorCampo("Este viaje ya no existe. Actualiza la página.");
+    // Los campos del formulario dependen del estatus que se vio al abrirlo.
+    if (form.get("estatus") !== actual.estatus) {
+      refresh();
+      throw new ErrorCampo("El viaje cambió de estatus mientras lo editabas. Ciérralo y vuelve a abrirlo.");
+    }
+
+    const dia = fecha(form, "fecha", "Fecha de carga");
+    const cambios: Partial<typeof viajes.$inferInsert> = {
+      pedido: texto(form, "pedido", "Pedido"),
+      fecha: dia,
+      ...anioSemana(dia),
+      entregaProgramada: entregaProgramada(form, dia),
+      planta: texto(form, "planta", "Planta"),
+      tarifaFlete: numero(form, "tarifaFlete", "Tarifa flete"),
+      pagoChofer: numero(form, "pagoChofer", "Pago chofer"),
+    };
+    // Sin tarifa elegida se conserva el destino/producto que ya tenía.
+    if (String(form.get("tarifaId") ?? "").trim()) {
+      const [tarifa] = await db
+        .select({ destino: tarifas.destino, producto: tarifas.producto })
+        .from(tarifas)
+        .where(eq(tarifas.id, id(form, "tarifaId", "el destino")));
+      if (!tarifa) throw new ErrorCampo("Ese destino ya no está en el tarifario. Actualiza la página.");
+      cambios.destino = tarifa.destino;
+      cambios.producto = tarifa.producto;
+    }
+    // Un viaje "Por asignar" recibe camión y piloto con el botón Asignar.
+    if (actual.estatus !== "Por asignar") {
+      const camionId = id(form, "camionId", "la placa");
+      const pilotoId = id(form, "pilotoId", "el piloto");
+      await exigirActivos(camionId, pilotoId, actual);
+      // El pago por día ya se le dio a su piloto: cambiarlo descontaría ese
+      // pago de la liquidación de otro.
+      if (pilotoId !== actual.pilotoId && (await pagoDelViaje(viajeId))) {
+        throw new ErrorCampo(
+          "Este viaje ya se le pagó a su piloto. Para cambiar de piloto, primero borra ese pago en Tarifario y choferes › Pagos por viaje.",
+        );
+      }
+      cambios.camionId = camionId;
+      cambios.pilotoId = pilotoId;
+    }
+    // Vacía = se liquida por la fecha programada (viajes de antes de guardarla).
+    if (actual.estatus === "Entregado") {
+      cambios.fechaEntrega = String(form.get("fechaEntrega") ?? "").trim()
+        ? fecha(form, "fechaEntrega", "Fecha de entrega")
+        : null;
+    }
+
     const filas = await db
       .update(viajes)
-      .set({
-        camionId: numero(form, "camionId"),
-        pilotoId: numero(form, "pilotoId"),
-        estatus: "Programado",
-      })
-      .where(and(eq(viajes.id, id), eq(viajes.estatus, "Por asignar")))
+      .set(cambios)
+      .where(and(eq(viajes.id, viajeId), eq(viajes.estatus, actual.estatus)))
+      .returning({ id: viajes.id });
+    if (filas.length === 0) {
+      refresh();
+      throw new ErrorCampo("El viaje cambió de estatus mientras lo editabas. Ciérralo y vuelve a abrirlo.");
+    }
+    // Si cambió el camión, su pago por día (si lo tiene) se carga al nuevo.
+    if (cambios.camionId !== undefined && cambios.camionId !== actual.camionId) {
+      await db.update(gastos).set({ camionId: cambios.camionId }).where(eq(gastos.viajeId, viajeId));
+    }
+  });
+}
+
+// Da camión y piloto a un viaje "Por asignar" y lo deja Programado. El WHERE
+// exige que siga por asignar: si otra persona ya lo asignó, no se pisa.
+export async function asignarViaje(viajeId: number, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const camionId = id(form, "camionId", "el camión");
+    const pilotoId = id(form, "pilotoId", "el piloto");
+    await exigirActivos(camionId, pilotoId);
+    const filas = await db
+      .update(viajes)
+      .set({ camionId, pilotoId, estatus: "Programado" })
+      .where(and(eq(viajes.id, viajeId), eq(viajes.estatus, "Por asignar")))
       .returning({ id: viajes.id });
     if (filas.length === 0) throw new ErrorCampo("Este viaje ya fue asignado o borrado");
   });
@@ -114,6 +242,9 @@ export async function asignarViaje(id: number, _: Estado, form: FormData) {
 // en_ruta_en / entregado_en solo los pone la app del chofer. Si la oficina pone
 // el viaje En ruta o Entregado a mano, se borra esa hora para que la lista no
 // diga "desde la app" por un cambio que hizo la oficina.
+// fecha_entrega sí se guarda (hoy, en Guatemala): con ella se liquida. Se
+// corrige con "Editar" si se marcó tarde. Al salir de Entregado se conserva
+// (la liquidación solo cuenta viajes Entregados, así que no suma de más).
 // Un viaje sin piloto no cambia de estatus aquí: primero se asigna (asignarViaje).
 export async function cambiarEstatusViaje(id: number, estatus: string) {
   await exigirSesion();
@@ -123,9 +254,15 @@ export async function cambiarEstatusViaje(id: number, estatus: string) {
     .set({
       estatus: estatus as (typeof ESTATUS_ASIGNADO)[number],
       ...(estatus === "En ruta" && { enRutaEn: null }),
-      ...(estatus === "Entregado" && { entregadoEn: null }),
+      // Si ya tenía día de entrega (se sacó de Entregado y se regresa), se
+      // conserva: así un viaje ya liquidado no salta a la quincena de hoy.
+      ...(estatus === "Entregado" && {
+        entregadoEn: null,
+        fechaEntrega: sql<string>`coalesce(${viajes.fechaEntrega}, ${hoyISO()}::date)`,
+      }),
     })
-    .where(and(eq(viajes.id, id), isNotNull(viajes.pilotoId)));
+    // Sin cambio real (pestaña desactualizada que ya decía ese estatus) no se toca.
+    .where(and(eq(viajes.id, id), isNotNull(viajes.pilotoId), ne(viajes.estatus, estatus as (typeof ESTATUS_ASIGNADO)[number])));
   refresh();
 }
 
@@ -133,6 +270,68 @@ export async function borrarViaje(id: number) {
   await exigirSesion();
   await db.delete(viajes).where(eq(viajes.id, id));
   refresh();
+}
+
+// ---- Pago por viaje (pilotos que cobran diario) ----
+
+async function pagoDelViaje(viajeId: number) {
+  const [pago] = await db.select({ id: gastos.id }).from(gastos).where(eq(gastos.viajeId, viajeId));
+  return pago;
+}
+
+/**
+ * Paga un viaje a su piloto el mismo día. Crea el gasto "Pago piloto" del
+ * viaje: suma en Gastos (cargado a su camión), resta de la cuenta de quien
+ * pagó y se descuenta en la liquidación para no pagarlo dos veces. Un viaje se
+ * paga una sola vez (índice único); para corregirlo se borra el pago.
+ */
+export async function pagarViaje(viajeId: number, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    if (!Number.isSafeInteger(viajeId)) throw new ErrorCampo("Este viaje ya no existe. Actualiza la página.");
+    const [v] = await db
+      .select({
+        pedido: viajes.pedido,
+        destino: viajes.destino,
+        estatus: viajes.estatus,
+        camionId: viajes.camionId,
+        piloto: pilotos.nombre,
+      })
+      .from(viajes)
+      .innerJoin(pilotos, eq(viajes.pilotoId, pilotos.id))
+      .where(eq(viajes.id, viajeId));
+    if (!v) throw new ErrorCampo("Este viaje no tiene piloto asignado. Actualiza la página.");
+    if (v.estatus === "Por asignar" || v.estatus === "Cancelado") {
+      refresh();
+      throw new ErrorCampo(`Un viaje ${v.estatus.toLowerCase()} no se puede pagar.`);
+    }
+    const dia = fecha(form, "fecha", "Fecha");
+    const monto = numero(form, "monto", "Monto");
+    if (monto <= 0) throw new ErrorCampo("El monto debe ser mayor a cero");
+    const pagadoPor = opcion(
+      form,
+      "pagadoPor",
+      RESPONSABLES.map((r) => r.nombre),
+    );
+    try {
+      await db.insert(gastos).values({
+        categoria: "Pago piloto",
+        fecha: dia,
+        ...anioSemana(dia),
+        descripcion: `Viaje ${v.pedido} · ${v.piloto} · ${v.destino}`,
+        monto,
+        pagadoPor,
+        camionId: v.camionId,
+        viajeId,
+      });
+    } catch (e) {
+      const msg = String((e as { cause?: { message?: string } }).cause?.message ?? e);
+      if (msg.includes("duplicate key")) {
+        refresh();
+        throw new ErrorCampo("Este viaje ya está pagado.");
+      }
+      throw e;
+    }
+  });
 }
 
 // ---- Gastos ----
@@ -201,6 +400,94 @@ export async function actualizarPagoChoferTarifa(id: number, pagoChofer: number)
   refresh();
 }
 
+export type CamposTarifa = { flete: boolean; pago: boolean };
+export type PreviaTarifa = { n: number; difFlete: number; difPago: number; error?: string };
+
+// Viajes de una tarifa (mismo destino y producto) que se liquidan entre `desde`
+// y `hasta` (por su día de entrega, o el programado si aún no se entregan), sin
+// los cancelados, cuyo flete o pago al chofer es distinto del que
+// tiene hoy la tarifa.
+async function viajesDistintosDeTarifa(tarifaId: unknown, desde: unknown, hasta: unknown, campos: CamposTarifa) {
+  if (!Number.isSafeInteger(tarifaId) || !esFecha(desde) || !esFecha(hasta))
+    throw new ErrorCampo("Revisa las fechas.");
+  const flete = campos?.flete === true;
+  const pago = campos?.pago === true;
+  if (!flete && !pago) throw new ErrorCampo("Elige qué monto quieres actualizar.");
+  const [tarifa] = await db.select().from(tarifas).where(eq(tarifas.id, tarifaId as number));
+  if (!tarifa) throw new ErrorCampo("Esa tarifa ya no existe. Actualiza la página.");
+  const [a, b] = desde <= hasta ? [desde, hasta] : [hasta, desde];
+  const donde = and(
+    eq(viajes.destino, tarifa.destino),
+    eq(viajes.producto, tarifa.producto),
+    // Mismo día que usa la liquidación: el de entrega o, si no tiene, el programado.
+    between(fechaLiquidacion, a, b),
+    ne(viajes.estatus, "Cancelado"),
+    or(
+      flete ? ne(viajes.tarifaFlete, tarifa.monto) : undefined,
+      pago ? ne(viajes.pagoChofer, tarifa.pagoChofer) : undefined,
+    ),
+  );
+  return { tarifa, donde, flete, pago };
+}
+
+// Errores esperados se devuelven como texto; los demás se relanzan.
+function mensajeError(e: unknown) {
+  if (e instanceof ErrorCampo || e instanceof SinSesion) return e.message;
+  throw e;
+}
+
+// Cuántos viajes cambiarían y en cuánto, sin tocar nada.
+export async function previsualizarTarifa(
+  tarifaId: number,
+  desde: string,
+  hasta: string,
+  campos: CamposTarifa,
+): Promise<PreviaTarifa> {
+  try {
+    await exigirSesion();
+    const { tarifa, donde, flete, pago } = await viajesDistintosDeTarifa(tarifaId, desde, hasta, campos);
+    const [fila] = await db
+      .select({
+        n: count(),
+        difFlete: sql<number>`coalesce(sum(${tarifa.monto}::numeric - ${viajes.tarifaFlete}), 0)`.mapWith(Number),
+        difPago: sql<number>`coalesce(sum(${tarifa.pagoChofer}::numeric - ${viajes.pagoChofer}), 0)`.mapWith(Number),
+      })
+      .from(viajes)
+      .where(donde);
+    return { n: fila.n, difFlete: flete ? fila.difFlete : 0, difPago: pago ? fila.difPago : 0 };
+  } catch (e) {
+    return { n: 0, difFlete: 0, difPago: 0, error: mensajeError(e) };
+  }
+}
+
+// Pone el flete y/o el pago al chofer que tiene hoy la tarifa en los viajes ya
+// registrados (corrige liquidaciones de ese periodo).
+export async function aplicarTarifaAViajes(
+  tarifaId: number,
+  desde: string,
+  hasta: string,
+  campos: CamposTarifa,
+): Promise<{ n: number; error?: string }> {
+  let n = 0;
+  try {
+    await exigirSesion();
+    const { tarifa, donde, flete, pago } = await viajesDistintosDeTarifa(tarifaId, desde, hasta, campos);
+    const filas = await db
+      .update(viajes)
+      .set({
+        ...(flete && { tarifaFlete: tarifa.monto }),
+        ...(pago && { pagoChofer: tarifa.pagoChofer }),
+      })
+      .where(donde)
+      .returning({ id: viajes.id });
+    n = filas.length;
+  } catch (e) {
+    return { n: 0, error: mensajeError(e) };
+  }
+  refresh();
+  return { n };
+}
+
 export async function borrarTarifa(id: number) {
   await exigirSesion();
   await db.delete(tarifas).where(eq(tarifas.id, id));
@@ -215,6 +502,30 @@ export async function crearPiloto(_: Estado, form: FormData) {
       base: numero(form, "base"),
     }),
   );
+}
+
+export async function editarPiloto(pilotoId: number, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const filas = await db
+      .update(pilotos)
+      .set({
+        nombre: texto(form, "nombre", "Nombre"),
+        viaticoPorViaje: numero(form, "viaticoPorViaje", "Viático por viaje"),
+        base: numero(form, "base", "Base"),
+      })
+      .where(eq(pilotos.id, pilotoId))
+      .returning({ id: pilotos.id });
+    if (filas.length === 0) throw new ErrorCampo("Este piloto ya no existe. Actualiza la página.");
+  });
+}
+
+// Inactivo: no aparece para viajes nuevos ni adelantos y su app deja de abrir
+// (choferes/lib/choferes.ts exige activo). Su historial no se toca.
+export async function cambiarActivoPiloto(pilotoId: number, activo: boolean) {
+  await exigirSesion();
+  if (!Number.isSafeInteger(pilotoId) || typeof activo !== "boolean") return;
+  await db.update(pilotos).set({ activo }).where(eq(pilotos.id, pilotoId));
+  refresh();
 }
 
 // Enlace personal a la app de choferes (/c/<token>). Crear uno nuevo
@@ -240,6 +551,25 @@ export async function crearCamion(_: Estado, form: FormData) {
   return ejecutar(() =>
     db.insert(camiones).values({ placa: texto(form, "placa").toUpperCase() }),
   );
+}
+
+export async function editarCamion(camionId: number, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const filas = await db
+      .update(camiones)
+      .set({ placa: texto(form, "placa", "Placa").toUpperCase() })
+      .where(eq(camiones.id, camionId))
+      .returning({ id: camiones.id });
+    if (filas.length === 0) throw new ErrorCampo("Este camión ya no existe. Actualiza la página.");
+  });
+}
+
+// Inactivo: no aparece para viajes ni gastos nuevos; su historial no se toca.
+export async function cambiarActivoCamion(camionId: number, activo: boolean) {
+  await exigirSesion();
+  if (!Number.isSafeInteger(camionId) || typeof activo !== "boolean") return;
+  await db.update(camiones).set({ activo }).where(eq(camiones.id, camionId));
+  refresh();
 }
 
 export async function crearMovimiento(_: Estado, form: FormData) {

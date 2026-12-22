@@ -69,6 +69,11 @@ export const viajes = pgTable("viajes", {
   pagoChofer: dinero("pago_chofer").notNull(),
   enRutaEn: timestamp("en_ruta_en"),
   entregadoEn: timestamp("entregado_en"),
+  // Día de entrega (hora de Guatemala); lo usa la liquidación de la oficina.
+  fechaEntrega: date("fecha_entrega"),
+  // Día en que el cliente espera recibir el pedido (la `fecha` es la de carga).
+  // Solo informativo: no se usa para liquidar.
+  entregaProgramada: date("entrega_programada"),
 });
 
 if (!process.env.DATABASE_URL) {

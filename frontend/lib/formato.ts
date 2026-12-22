@@ -32,6 +32,20 @@ export function rangoSemana(iso: string) {
   return { lunes: correr(1 - dia), domingo: correr(7 - dia) };
 }
 
+// Fechas (lunes de la primera, domingo de la última) de un rango de semanas ISO
+// de un año. Las semanas se acotan a las que tiene ese año (52 o 53).
+export function fechasDeSemanas(anio: number, desde: number, hasta: number) {
+  const semanasDelAnio = anioSemana(`${anio}-12-28`).semana;
+  const acotar = (s: number) => Math.min(Math.max(1, s), semanasDelAnio);
+  // El 4 de enero siempre cae en la semana 1.
+  const { lunes } = rangoSemana(`${anio}-01-04`);
+  const [a, m, d] = lunes.split("-").map(Number);
+  const inicio = Date.UTC(a, m - 1, d);
+  const dia = (n: number) => new Date(inicio + n * 86400000).toISOString().slice(0, 10);
+  const [s1, s2] = [acotar(Math.min(desde, hasta)), acotar(Math.max(desde, hasta))];
+  return { desde: dia((s1 - 1) * 7), hasta: dia(s2 * 7 - 1) };
+}
+
 // Quincena (1 al 15, o 16 a fin de mes) que contiene la fecha. `correr` mueve
 // tantas quincenas hacia atrás (-1) o adelante (+1).
 export function rangoQuincena(iso: string, correr = 0) {

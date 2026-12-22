@@ -10,6 +10,7 @@ import {
   index,
   timestamp,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 const dinero = (name: string) =>
@@ -25,9 +26,12 @@ export const estatusViaje = pgEnum("estatus_viaje", [
   "Cancelado",
 ]);
 
+// "Pago piloto": pago de un viaje al piloto el mismo día (pilotos que cobran
+// diario). No se registra a mano: lo crea el botón Pagar de cada viaje.
 export const categoriaGasto = pgEnum("categoria_gasto", [
   "Diesel",
   "Repuestos",
+  "Pago piloto",
 ]);
 
 export const tipoMovimiento = pgEnum("tipo_movimiento", [
@@ -90,6 +94,12 @@ export const viajes = pgTable("viajes", {
   // Cuándo el chofer marcó el viaje En ruta / Entregado desde su app.
   enRutaEn: timestamp("en_ruta_en"),
   entregadoEn: timestamp("entregado_en"),
+  // Día (hora de Guatemala) en que se entregó, lo marque el chofer o la oficina.
+  // La liquidación usa este día; si está vacío (viajes anteriores), la fecha programada.
+  fechaEntrega: date("fecha_entrega"),
+  // Día en que el cliente espera recibir el pedido (la `fecha` es la de carga).
+  // Solo informativo: no se usa para liquidar.
+  entregaProgramada: date("entrega_programada"),
   creadoEn: timestamp("creado_en").notNull().defaultNow(),
 });
 
@@ -107,9 +117,15 @@ export const gastos = pgTable(
     // Camión al que se carga el gasto. Vacío = gasto "General" (no es de un
     // camión en particular). Con o sin camión, todo suma al total de gastos.
     camionId: integer("camion_id").references(() => camiones.id),
+    // Solo en "Pago piloto": el viaje que se pagó (uno por viaje). La
+    // liquidación descuenta este pago para no pagar el viaje dos veces.
+    viajeId: integer("viaje_id").references(() => viajes.id),
     creadoEn: timestamp("creado_en").notNull().defaultNow(),
   },
-  (t) => [index("gastos_camion_id_idx").on(t.camionId)],
+  (t) => [
+    index("gastos_camion_id_idx").on(t.camionId),
+    uniqueIndex("gastos_viaje_id_unico").on(t.viajeId),
+  ],
 );
 
 export const movimientosPiloto = pgTable("movimientos_piloto", {

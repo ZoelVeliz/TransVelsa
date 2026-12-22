@@ -62,6 +62,8 @@ const TRAZOS = {
     </>
   ),
   cargando: <path d="M12 3a9 9 0 1 0 9 9" />,
+  anterior: <path d="m15 5-7 7 7 7" />,
+  siguiente: <path d="m9 5 7 7-7 7" />,
 } as const;
 
 export type NombreIcono = keyof typeof TRAZOS;

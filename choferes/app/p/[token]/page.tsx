@@ -1,58 +1,75 @@
-import { asc, eq } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import type { Metadata } from "next";
 import { io } from "next/cache";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Actualizar } from "@/components/actualizar";
 import { ProveedorAvisos } from "@/components/avisos";
-import { PillEstatus } from "@/components/estatus";
+import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { FormularioPedido } from "@/components/formulario-pedido";
-import { Icono } from "@/components/iconos";
+import { Icono, type NombreIcono } from "@/components/iconos";
 import { Cabecera, Logo, PantallaAviso } from "@/components/marca";
-import { db, tarifas, viajes } from "@/lib/db";
-import { diaYMes, etiquetaDia, hoyISO } from "@/lib/fechas";
+import { db, tarifas } from "@/lib/db";
+import { TarjetaPlan } from "@/components/tarjeta-plan";
+import { hoyISO } from "@/lib/fechas";
 import { tokenPedidosValido } from "@/lib/pedidos";
+import { leerPeriodo } from "@/lib/periodo";
+import { MAX_VIAJES, viajesDelPeriodo } from "@/lib/planificacion";
 import { crearPedido } from "./acciones";
 
 export const metadata: Metadata = { title: "Pedidos · TransVelsa" };
 
-export default function PaginaPedidos({ params }: PageProps<"/p/[token]">) {
+export default function PaginaPedidos({ params, searchParams }: PageProps<"/p/[token]">) {
   return (
     <Suspense fallback={<Esqueleto />}>
-      <Inicio params={params} />
+      <Inicio params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-const MAX_PENDIENTES = 30;
-
-async function Inicio({ params }: { params: PageProps<"/p/[token]">["params"] }) {
+async function Inicio({
+  params,
+  searchParams,
+}: {
+  params: PageProps<"/p/[token]">["params"];
+  searchParams: PageProps<"/p/[token]">["searchParams"];
+}) {
   const { token } = await params;
   if (!tokenPedidosValido(token)) return <EnlaceInvalido />;
 
   // "Hoy" se calcula por visita, nunca en el prerender (Cache Components).
   await io();
   const hoy = hoyISO();
+  const periodo = leerPeriodo(await searchParams, hoy);
 
   // Solo destino y producto: los montos del tarifario no se muestran aquí.
-  const [listaTarifas, pendientes] = await Promise.all([
+  // Los entregados no se listan: esta pantalla sigue lo que falta por salir.
+  const [listaTarifas, lista] = await Promise.all([
     db
       .select({ id: tarifas.id, destino: tarifas.destino, producto: tarifas.producto })
       .from(tarifas)
       .orderBy(asc(tarifas.destino), asc(tarifas.producto)),
-    db
-      .select({
-        id: viajes.id,
-        pedido: viajes.pedido,
-        fecha: viajes.fecha,
-        destino: viajes.destino,
-        producto: viajes.producto,
-        planta: viajes.planta,
-      })
-      .from(viajes)
-      .where(eq(viajes.estatus, "Por asignar"))
-      .orderBy(asc(viajes.fecha), asc(viajes.id))
-      .limit(MAX_PENDIENTES),
+    viajesDelPeriodo(periodo, ["Por asignar", "Programado", "En ruta"], { porAsignarFuturos: true }),
   ]);
+  const secciones: { titulo: string; icono: NombreIcono; vacio: string; viajes: typeof lista }[] = [
+    {
+      titulo: "Pendientes de asignar",
+      icono: "info",
+      vacio: "No hay pedidos esperando. Cuando TransVelsa asigna uno, pasa a Programados.",
+      viajes: lista.filter((v) => v.estatus === "Por asignar"),
+    },
+    {
+      titulo: "Programados",
+      icono: "calendario",
+      vacio: "No hay viajes programados en este periodo.",
+      viajes: lista.filter((v) => v.estatus === "Programado"),
+    },
+    {
+      titulo: "En ruta",
+      icono: "camion",
+      vacio: "Ningún camión va en camino. Al entregarse, el viaje sale de esta pantalla.",
+      viajes: lista.filter((v) => v.estatus === "En ruta"),
+    },
+  ];
 
   return (
     <ProveedorAvisos>
@@ -99,56 +116,47 @@ async function Inicio({ params }: { params: PageProps<"/p/[token]">["params"] })
           <FormularioPedido accion={crearPedido.bind(null, token)} tarifas={listaTarifas} hoy={hoy} />
         )}
 
-        <section aria-label="Pendientes de asignar" className="revelar space-y-3">
-          <h2 className="flex items-center gap-2.5 px-1 font-display text-[1.375rem] font-semibold tracking-tight">
-            <span className="grid size-9 place-items-center rounded-xl bg-white/80 text-marca shadow-tarjeta ring-1 ring-borde">
-              <Icono nombre="calendario" className="size-5" />
-            </span>
-            Pendientes de asignar
-            <span className="cifra ml-auto rounded-full bg-white/80 px-2.5 py-0.5 font-sans text-base font-semibold text-tinta shadow-tarjeta ring-1 ring-borde">
-              {pendientes.length}
-            </span>
-          </h2>
-          {pendientes.length === 0 ? (
-            <p className="px-1 text-base text-tenue">
-              No hay pedidos esperando. Cuando TransVelsa asigna un viaje, sale de esta lista.
+        <section aria-label="Viajes" className="space-y-6">
+          <h2 className="px-1 font-display text-[1.625rem] font-semibold tracking-tight">Tus viajes</h2>
+          <FiltroPeriodo ruta={`/p/${encodeURIComponent(token)}`} periodo={periodo} hoy={hoy} />
+          {secciones.map((sec) => (
+            <Seccion key={sec.titulo} titulo={sec.titulo} icono={sec.icono} n={sec.viajes.length}>
+              {sec.viajes.length === 0 ? (
+                <p className="px-1 text-base text-tenue">{sec.vacio}</p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {sec.viajes.map((v) => (
+                    <TarjetaPlan key={v.id} viaje={v} hoy={hoy} />
+                  ))}
+                </ul>
+              )}
+            </Seccion>
+          ))}
+          {lista.length === MAX_VIAJES && (
+            <p className="px-1 text-sm text-tenue">
+              Se muestran los primeros {MAX_VIAJES} viajes. Elige un periodo más corto para ver el resto.
             </p>
-          ) : (
-            <ul className="space-y-2.5">
-              {pendientes.map((v) => {
-                const etiqueta = etiquetaDia(v.fecha, hoy);
-                const { dia, mes } = diaYMes(v.fecha);
-                return (
-                  <li
-                    key={v.id}
-                    className="revelar flex items-start gap-3.5 rounded-tarjeta bg-superficie p-3.5 shadow-tarjeta ring-1 ring-borde"
-                  >
-                    {/* Bloque de calendario con la fecha del viaje */}
-                    <div className="w-14 shrink-0 overflow-hidden rounded-xl bg-white text-center shadow-[0_1px_2px_rgb(17_24_39/0.06)] ring-1 ring-borde">
-                      <p className="bg-marca py-0.5 text-xs font-semibold tracking-wide text-white uppercase">{mes}</p>
-                      <p className="cifra py-1 text-[1.5rem] leading-tight font-semibold text-tinta">{dia}</p>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-display text-xl leading-tight font-semibold break-words">{v.destino}</p>
-                      <p className="mt-0.5 text-base text-tenue">
-                        {v.producto} · Pedido <span className="cifra font-semibold text-tinta">{v.pedido}</span>
-                      </p>
-                      <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-tenue">
-                        {etiqueta && (
-                          <span className="rounded-md bg-tinta px-1.5 py-0.5 text-xs font-semibold text-white">{etiqueta}</span>
-                        )}
-                        Planta {v.planta}
-                        <PillEstatus estatus="Por asignar" />
-                      </p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
           )}
         </section>
       </main>
     </ProveedorAvisos>
+  );
+}
+
+function Seccion({ titulo, icono, n, children }: { titulo: string; icono: NombreIcono; n: number; children: ReactNode }) {
+  return (
+    <section aria-label={titulo} className="revelar space-y-3">
+      <h3 className="flex items-center gap-2.5 px-1 font-display text-[1.375rem] font-semibold tracking-tight">
+        <span className="grid size-9 place-items-center rounded-xl bg-white/80 text-marca shadow-tarjeta ring-1 ring-borde">
+          <Icono nombre={icono} className="size-5" />
+        </span>
+        {titulo}
+        <span className="cifra ml-auto rounded-full bg-white/80 px-2.5 py-0.5 font-sans text-base font-semibold text-tinta shadow-tarjeta ring-1 ring-borde">
+          {n}
+        </span>
+      </h3>
+      {children}
+    </section>
   );
 }
 

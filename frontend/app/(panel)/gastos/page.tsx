@@ -59,7 +59,7 @@ export default function Page(props: PageProps<"/gastos">) {
         eyebrow="Costos"
         icono="bomba"
         titulo="Diésel y gastos"
-        descripcion="Combustible, repuestos y quién puso el dinero"
+        descripcion="Combustible, repuestos, pagos a pilotos y quién puso el dinero"
       />
       <Suspense fallback={<Cargando />}>
         <Contenido searchParams={props.searchParams} />
@@ -138,9 +138,12 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const sumarCamiones = sumarEn(agrupado.filter(coincidePago));
   const totalDiesel = sumar((x) => x.categoria === "Diesel", "monto");
   const totalRepuestos = sumar((x) => x.categoria === "Repuestos", "monto");
-  const total = totalDiesel + totalRepuestos;
+  // Pagos de viajes a pilotos que cobran diario (botón Pagar en Viajes).
+  const totalPagos = sumar((x) => x.categoria === "Pago piloto", "monto");
+  const total = totalDiesel + totalRepuestos + totalPagos;
   const nDiesel = sumar((x) => x.categoria === "Diesel", "n");
   const nRepuestos = sumar((x) => x.categoria === "Repuestos", "n");
+  const nPagos = sumar((x) => x.categoria === "Pago piloto", "n");
   const porPersona = Object.fromEntries(
     RESPONSABLES.map((r) => [r.nombre, sumarPersonas((x) => x.pagadoPor === r.nombre, "monto")]),
   );
@@ -154,21 +157,24 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       ...c,
       diesel: sumarCamiones((x) => de(x) && x.categoria === "Diesel", "monto"),
       repuestos: sumarCamiones((x) => de(x) && x.categoria === "Repuestos", "monto"),
+      pilotos: sumarCamiones((x) => de(x) && x.categoria === "Pago piloto", "monto"),
       n: sumarCamiones(de, "n"),
     };
   });
   // Cada tarjeta calcula sus porcentajes sobre su propio total.
   const totalPersonas = Object.values(porPersona).reduce((s, v) => s + v, 0);
-  const totalCamiones = porCamion.reduce((s, c) => s + c.diesel + c.repuestos, 0);
+  const totalCamiones = porCamion.reduce((s, c) => s + c.diesel + c.repuestos + c.pilotos, 0);
 
-  // Cada tabla pagina por su cuenta: ?paginaDiesel=2&paginaRepuestos=1
-  const claves = ["paginaDiesel", "paginaRepuestos"];
+  // Cada tabla pagina por su cuenta: ?paginaDiesel=2&paginaRepuestos=1&paginaPagos=1
+  const claves = ["paginaDiesel", "paginaRepuestos", "paginaPagos"];
   const pagDiesel = paginacion(sp, "paginaDiesel");
   const pagRepuestos = paginacion(sp, "paginaRepuestos");
+  const pagPagos = paginacion(sp, "paginaPagos");
   const { porPagina } = pagDiesel;
   const acotar = (p: number, n: number) => Math.min(p, Math.max(1, Math.ceil(n / porPagina)));
   const paginaDiesel = acotar(pagDiesel.pagina, nDiesel);
   const paginaRepuestos = acotar(pagRepuestos.pagina, nRepuestos);
+  const paginaPagos = acotar(pagPagos.pagina, nPagos);
   const listar = (categoria: Gasto["categoria"], pagina: number) =>
     db
       .select({ ...getTableColumns(gastos), placa: camiones.placa })
@@ -178,15 +184,16 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       .orderBy(asc(gastos.fecha), asc(gastos.id))
       .limit(porPagina)
       .offset((pagina - 1) * porPagina);
-  const [diesel, repuestos] = await Promise.all([
+  const [diesel, repuestos, pagos] = await Promise.all([
     listar("Diesel", paginaDiesel),
     listar("Repuestos", paginaRepuestos),
+    listar("Pago piloto", paginaPagos),
   ]);
 
   const hayFiltros = Boolean(
     filtro.anio || filtro.semana || filtro.fechaDesde || filtro.fechaHasta || filtro.pagadoPor || filtroCamion,
   );
-  const nTotal = nDiesel + nRepuestos;
+  const nTotal = nDiesel + nRepuestos + nPagos;
 
   // Resumen legible de lo que se está viendo.
   const contexto: string[] = [];
@@ -202,6 +209,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
 
   const tablas = [
     {
+      categoria: "Diesel" as const,
       titulo: "Diésel",
       filas: diesel,
       total: totalDiesel,
@@ -210,12 +218,22 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       clave: "paginaDiesel",
     },
     {
+      categoria: "Repuestos" as const,
       titulo: "Repuestos",
       filas: repuestos,
       total: totalRepuestos,
       n: nRepuestos,
       pagina: paginaRepuestos,
       clave: "paginaRepuestos",
+    },
+    {
+      categoria: "Pago piloto" as const,
+      titulo: "Pagos a pilotos",
+      filas: pagos,
+      total: totalPagos,
+      n: nPagos,
+      pagina: paginaPagos,
+      clave: "paginaPagos",
     },
   ];
 
@@ -239,17 +257,20 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             progreso: porcentaje(totalRepuestos, total),
           },
           {
-            etiqueta: "Registros",
-            valor: String(nTotal),
-            icono: "lista",
-            nota: `${nDiesel} diésel · ${nRepuestos} repuestos`,
+            etiqueta: "Pagos a pilotos",
+            valor: formatoQ(totalPagos),
+            icono: "billete",
+            nota: `${cantidad(nPagos, "viaje pagado", "viajes pagados")} · ${porcentaje(totalPagos, total)}%`,
+            progreso: porcentaje(totalPagos, total),
           },
           {
             etiqueta: "Total gastos",
             valor: formatoQ(total),
             icono: "monedas",
             destacado: true,
-            nota: hayFiltros ? `${contexto.join(" · ")}` : cantidad(nTotal, "registro", "registros"),
+            nota: hayFiltros
+              ? `${contexto.join(" · ")}`
+              : `${cantidad(nTotal, "registro", "registros")}: ${nDiesel} diésel · ${nRepuestos} repuestos · ${nPagos} pagos`,
           },
         ]}
       />
@@ -432,6 +453,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         {tablas.map((t) => (
           <TablaGastos
             key={t.clave}
+            categoria={t.categoria}
             titulo={t.titulo}
             filas={t.filas}
             total={t.total}
@@ -506,6 +528,7 @@ function QuienPago({
                   pagadoPor: esActivo ? undefined : r.nombre,
                   paginaDiesel: undefined,
                   paginaRepuestos: undefined,
+                  paginaPagos: undefined,
                 })}
                 scroll={false}
                 aria-current={esActivo ? "true" : undefined}
@@ -536,12 +559,24 @@ const preguntaBorrar = (g: Gasto) => `¿Borrar el gasto “${g.descripcion}”?`
 
 // Ficha del gasto en la confirmación de borrado.
 const detallesGasto = (g: Gasto) => [
-  { etiqueta: "Tipo", valor: g.categoria === "Diesel" ? "Diésel" : g.categoria },
+  { etiqueta: "Tipo", valor: nombreCategoria(g.categoria) },
   { etiqueta: "Fecha", valor: `${formatoFecha(g.fecha)} · Sem. ${g.semana}` },
   { etiqueta: "Camión", valor: g.placa ?? "General" },
   { etiqueta: "Pagó", valor: g.pagadoPor },
   { etiqueta: "Costo", valor: formatoQ(g.monto) },
+  ...(g.viajeId ? [{ etiqueta: "Después", valor: "El viaje queda sin pagar y vuelve a cobrarse en la quincena" }] : []),
 ];
+
+function nombreCategoria(c: Gasto["categoria"]) {
+  return c === "Diesel" ? "Diésel" : c === "Pago piloto" ? "Pago a piloto" : c;
+}
+
+// Ícono, color y textos de cada tipo de gasto.
+const ESTILO_CATEGORIA = {
+  Diesel: { icono: "bomba", tono: "acento", pastilla: "peligro", vacio: "Sin cargas de diésel" },
+  Repuestos: { icono: "llave", tono: "marca", pastilla: "marca", vacio: "Sin repuestos" },
+  "Pago piloto": { icono: "billete", tono: "marca", pastilla: "exito", vacio: "Sin pagos a pilotos" },
+} as const;
 
 function ChipResponsable({ nombre }: { nombre: string }) {
   return (
@@ -555,6 +590,7 @@ function ChipResponsable({ nombre }: { nombre: string }) {
 }
 
 function TablaGastos({
+  categoria,
   titulo,
   filas,
   total,
@@ -563,6 +599,7 @@ function TablaGastos({
   hayFiltros,
   paginacion,
 }: {
+  categoria: Gasto["categoria"];
   titulo: string;
   filas: Gasto[];
   total: number;
@@ -571,13 +608,14 @@ function TablaGastos({
   hayFiltros: boolean;
   paginacion: ReactNode;
 }) {
-  const esDiesel = titulo === "Diésel";
-  const icono = esDiesel ? "bomba" : "llave";
+  const estilo = ESTILO_CATEGORIA[categoria];
+  const icono = estilo.icono;
+  const esPago = categoria === "Pago piloto";
   return (
     <Tarjeta
       titulo={titulo}
       icono={icono}
-      tono={esDiesel ? "acento" : "marca"}
+      tono={estilo.tono}
       flush
       descripcion={
         n > 0
@@ -590,17 +628,22 @@ function TablaGastos({
           <span className="text-lg font-semibold text-tinta tabular-nums">{formatoQ(total)}</span>
         </p>
       }
-      extra={n > 0 ? <Pastilla tono={esDiesel ? "peligro" : "marca"}>{n}</Pastilla> : undefined}
+      extra={n > 0 ? <Pastilla tono={estilo.pastilla}>{n}</Pastilla> : undefined}
     >
       {filas.length === 0 ? (
         <Vacio
           icono={icono}
-          titulo={esDiesel ? "Sin cargas de diésel" : "Sin repuestos"}
+          titulo={estilo.vacio}
           accion={
             hayFiltros ? (
               <Link href="/gastos" className={claseBotonSecundario}>
                 <Icono nombre="equis" />
                 Quitar filtros
+              </Link>
+            ) : esPago ? (
+              <Link href="/viajes" className={claseBotonSecundario}>
+                <Icono nombre="camion" />
+                Ir a viajes
               </Link>
             ) : (
               <a href="#nuevo-gasto" className={claseBotonSecundario}>
@@ -612,7 +655,9 @@ function TablaGastos({
         >
           {hayFiltros
             ? "No hay gastos de este tipo con los filtros aplicados."
-            : "Cuando registres un gasto de este tipo aparecerá aquí."}
+            : esPago
+              ? "Se registran con el botón Pagar de cada viaje, para los pilotos que cobran diario."
+              : "Cuando registres un gasto de este tipo aparecerá aquí."}
         </Vacio>
       ) : (
         <>
@@ -736,6 +781,7 @@ type FilaCamion = {
   activo: boolean;
   diesel: number;
   repuestos: number;
+  pilotos: number;
   n: number;
 };
 
@@ -758,9 +804,11 @@ function PorCamion({
     .sort((a, b) => {
       if (a.clave === GENERAL) return 1;
       if (b.clave === GENERAL) return -1;
-      return b.diesel + b.repuestos - (a.diesel + a.repuestos);
+      return b.diesel + b.repuestos + b.pilotos - (a.diesel + a.repuestos + a.pilotos);
     });
-  const conCamion = filas.filter((f) => f.clave !== GENERAL).reduce((s, f) => s + f.diesel + f.repuestos, 0);
+  const conCamion = filas
+    .filter((f) => f.clave !== GENERAL)
+    .reduce((s, f) => s + f.diesel + f.repuestos + f.pilotos, 0);
   return (
     <Tarjeta
       titulo="Gasto por camión"
@@ -774,7 +822,7 @@ function PorCamion({
     >
       <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {visibles.map((f) => {
-          const monto = f.diesel + f.repuestos;
+          const monto = f.diesel + f.repuestos + f.pilotos;
           const esActivo = activo === f.clave;
           const general = f.clave === GENERAL;
           const nombre = general ? "Gastos generales" : `Camión ${f.placa}`;
@@ -785,6 +833,7 @@ function PorCamion({
                   camion: esActivo ? undefined : f.clave,
                   paginaDiesel: undefined,
                   paginaRepuestos: undefined,
+                  paginaPagos: undefined,
                 })}
                 scroll={false}
                 data-destello
@@ -812,7 +861,7 @@ function PorCamion({
                 <p className={`mt-3 text-xl font-semibold tracking-tight tabular-nums ${monto > 0 ? "text-tinta" : "text-suave"}`}>
                   {formatoQ(monto)}
                 </p>
-                {/* Reparto diésel / repuestos de este camión */}
+                {/* Reparto diésel / repuestos / pagos a pilotos de este camión */}
                 <div
                   aria-hidden
                   className="mt-2.5 flex h-1.5 gap-px overflow-hidden rounded-full bg-slate-900/[0.06]"
@@ -821,10 +870,11 @@ function PorCamion({
                     <>
                       <span className="h-full bg-acento" style={{ width: `${(f.diesel / monto) * 100}%` }} />
                       <span className="h-full bg-marca" style={{ width: `${(f.repuestos / monto) * 100}%` }} />
+                      <span className="h-full bg-exito" style={{ width: `${(f.pilotos / monto) * 100}%` }} />
                     </>
                   )}
                 </div>
-                <dl className="mt-2.5 grid grid-cols-2 gap-2 text-xs">
+                <dl className="mt-2.5 grid grid-cols-3 gap-2 text-xs">
                   <div className="min-w-0">
                     <dt className="flex items-center gap-1 text-tenue">
                       <span aria-hidden className="size-2 rounded-sm bg-acento" />
@@ -838,6 +888,13 @@ function PorCamion({
                       Repuestos
                     </dt>
                     <dd className="truncate font-medium text-tinta tabular-nums">{formatoQ(f.repuestos)}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="flex items-center gap-1 text-tenue">
+                      <span aria-hidden className="size-2 rounded-sm bg-exito" />
+                      Pilotos
+                    </dt>
+                    <dd className="truncate font-medium text-tinta tabular-nums">{formatoQ(f.pilotos)}</dd>
                   </div>
                 </dl>
                 {!f.activo && <p className="mt-2 text-[11px] text-suave">Camión inactivo</p>}

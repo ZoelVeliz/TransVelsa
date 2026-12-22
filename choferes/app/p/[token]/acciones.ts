@@ -10,6 +10,14 @@ export type EstadoPedido = { ok?: boolean; error?: string; pedido?: string };
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 
+// AAAA-MM-DD y un día que exista en el calendario (rechaza 2026-02-30).
+function esFecha(valor: string) {
+  if (!FECHA.test(valor)) return false;
+  const [a, m, d] = valor.split("-").map(Number);
+  // Con Date.UTC los años 0-99 se vuelven 19xx y no coinciden: se rechazan.
+  return new Date(Date.UTC(a, m - 1, d)).toISOString().slice(0, 10) === valor;
+}
+
 const campo = (form: FormData, nombre: string) => String(form.get(nombre) ?? "").trim();
 
 /**
@@ -22,11 +30,14 @@ export async function crearPedido(token: string, _: EstadoPedido, form: FormData
   }
   const pedido = campo(form, "pedido");
   const fecha = campo(form, "fecha");
+  const entregaProgramada = campo(form, "entregaProgramada");
   const planta = campo(form, "planta").toUpperCase();
   const tarifaId = Number(campo(form, "tarifaId"));
   if (!pedido) return { error: "Escribe el número de pedido." };
   if (pedido.length > 60) return { error: "El número de pedido es demasiado largo." };
-  if (!FECHA.test(fecha) || Number.isNaN(Date.parse(fecha))) return { error: "Elige una fecha válida." };
+  if (!esFecha(fecha)) return { error: "Elige una fecha de carga válida." };
+  if (!esFecha(entregaProgramada)) return { error: "Elige una fecha de entrega válida." };
+  if (entregaProgramada < fecha) return { error: "La fecha de entrega no puede ser antes de la de carga." };
   if (!planta) return { error: "Escribe la planta." };
   if (!Number.isSafeInteger(tarifaId)) return { error: "Elige el destino." };
 
@@ -37,6 +48,7 @@ export async function crearPedido(token: string, _: EstadoPedido, form: FormData
       pedido,
       fecha,
       ...anioSemana(fecha),
+      entregaProgramada,
       planta,
       destino: tarifa.destino,
       producto: tarifa.producto,

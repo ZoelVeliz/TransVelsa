@@ -3,7 +3,7 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import type { NextRequest } from "next/server";
 import { RESPONSABLES } from "@/lib/constantes";
-import { obtenerDetalle, obtenerReporte, resolverPeriodo } from "@/lib/reporte";
+import { gastosDe, obtenerDetalle, obtenerReporte, resolverPeriodo } from "@/lib/reporte";
 import { exigirSesion, SinSesion } from "@/lib/sesion";
 
 // Colores de la marca en formato ARGB de Excel.
@@ -189,6 +189,7 @@ export async function GET(request: NextRequest) {
     ["Viajes entregados", reporte.total.viajes, "0"],
     ["Gasto en diésel", reporte.total.diesel, Q],
     ["Gasto en repuestos y otros", reporte.total.repuestos, Q],
+    ["Pagos a pilotos por viaje", reporte.total.pilotos, Q],
     ["Total gastos", reporte.total.gastos, Q],
     ["Resultado (ingresos − gastos)", reporte.total.resultado, Q],
     ["Margen", reporte.total.margen / 100, "0%"],
@@ -288,7 +289,7 @@ export async function GET(request: NextRequest) {
   const semanal = libro.addWorksheet("Por semana", {
     views: [{ state: "frozen", ySplit: 3 }],
   });
-  titulo(semanal, "INGRESOS VS GASTOS POR SEMANA", rango, 6);
+  titulo(semanal, "INGRESOS VS GASTOS POR SEMANA", rango, 7);
   const finSemanal = tabla(
     semanal,
     3,
@@ -298,6 +299,7 @@ export async function GET(request: NextRequest) {
       { titulo: "Ingresos", ancho: 16, formato: Q, alinear: "right" },
       { titulo: "Diésel", ancho: 16, formato: Q, alinear: "right" },
       { titulo: "Repuestos", ancho: 16, formato: Q, alinear: "right" },
+      { titulo: "Pagos pilotos", ancho: 16, formato: Q, alinear: "right" },
       { titulo: "Resultado", ancho: 16, formato: Q, alinear: "right" },
     ],
     reporte.semanas.map((s) => [
@@ -306,9 +308,10 @@ export async function GET(request: NextRequest) {
       s.ingresos,
       s.diesel,
       s.repuestos,
-      s.ingresos - s.diesel - s.repuestos,
+      s.pilotos,
+      s.ingresos - gastosDe(s),
     ]),
-    { etiqueta: "Total", columnas: [2, 3, 4, 5, 6] },
+    { etiqueta: "Total", columnas: [2, 3, 4, 5, 6, 7] },
   );
   if (reporte.semanas.length > 0) semanal.getCell(finSemanal, 1).alignment = { horizontal: "left" };
 
@@ -316,7 +319,7 @@ export async function GET(request: NextRequest) {
   const hojaViajes = libro.addWorksheet("Viajes", {
     views: [{ state: "frozen", ySplit: 3 }],
   });
-  titulo(hojaViajes, "PLANIFICACIÓN Y PROGRAMACIÓN DE VIAJES", rango, 11);
+  titulo(hojaViajes, "PLANIFICACIÓN Y PROGRAMACIÓN DE VIAJES", rango, 12);
   tabla(
     hojaViajes,
     3,
@@ -332,6 +335,8 @@ export async function GET(request: NextRequest) {
       { titulo: "Estatus", ancho: 13, alinear: "center" },
       { titulo: "Tarifa Flete", ancho: 15, formato: Q, alinear: "right" },
       { titulo: "Pago chofer", ancho: 14, formato: Q, alinear: "right" },
+      // La liquidación paga cada viaje por este día (o por "Fecha" si está vacío).
+      { titulo: "Fecha entrega", ancho: 13, formato: "dd/mm/yyyy", alinear: "center" },
     ],
     detalle.viajes.map((v) => [
       v.pedido,
@@ -345,6 +350,7 @@ export async function GET(request: NextRequest) {
       v.estatus,
       v.tarifaFlete,
       v.pagoChofer,
+      v.fechaEntrega ? aFecha(v.fechaEntrega) : "",
     ]),
     { etiqueta: "Total", columnas: [10, 11] },
   );
@@ -352,13 +358,18 @@ export async function GET(request: NextRequest) {
     hojaViajes.getCell(4 + i, 9).fill = relleno(ESTATUS_COLOR[v.estatus] ?? BLANCO);
   });
 
-  // ---- Diésel y Repuestos ----
-  for (const categoria of ["Diesel", "Repuestos"] as const) {
+  // ---- Diésel, Repuestos y Pagos a pilotos ----
+  const HOJAS_GASTO = [
+    { categoria: "Diesel", hoja: "Diésel", titulo: "DIÉSEL" },
+    { categoria: "Repuestos", hoja: "Repuestos", titulo: "REPUESTOS" },
+    { categoria: "Pago piloto", hoja: "Pagos pilotos", titulo: "PAGOS A PILOTOS POR VIAJE" },
+  ] as const;
+  for (const { categoria, hoja: nombreHoja, titulo: tituloHoja } of HOJAS_GASTO) {
     const lista = detalle.gastos.filter((g) => g.categoria === categoria);
-    const hoja = libro.addWorksheet(categoria === "Diesel" ? "Diésel" : "Repuestos", {
+    const hoja = libro.addWorksheet(nombreHoja, {
       views: [{ state: "frozen", ySplit: 3 }],
     });
-    titulo(hoja, categoria === "Diesel" ? "DIÉSEL" : "REPUESTOS", rango, 7);
+    titulo(hoja, tituloHoja, rango, 7);
     tabla(
       hoja,
       3,
@@ -389,7 +400,7 @@ export async function GET(request: NextRequest) {
   const hojaPilotos = libro.addWorksheet("Pilotos", {
     views: [{ state: "frozen", ySplit: 3 }],
   });
-  titulo(hojaPilotos, "LIQUIDACIÓN DE PILOTOS", `${rango} · solo viajes entregados`, 9);
+  titulo(hojaPilotos, "LIQUIDACIÓN DE PILOTOS", `${rango} · solo viajes entregados`, 10);
   tabla(
     hojaPilotos,
     3,
@@ -402,6 +413,8 @@ export async function GET(request: NextRequest) {
       { titulo: "Total", ancho: 14, formato: Q, alinear: "right" },
       { titulo: "Adelanto viático", ancho: 16, formato: Q, alinear: "right" },
       { titulo: "Desc. préstamo", ancho: 15, formato: Q, alinear: "right" },
+      // Viajes que ya se pagaron el día (botón Pagar): se descuentan.
+      { titulo: "Pagado por viaje", ancho: 16, formato: Q, alinear: "right" },
       { titulo: "Total líquido", ancho: 15, formato: Q, alinear: "right" },
     ],
     detalle.liquidaciones.map((l) => [
@@ -413,12 +426,13 @@ export async function GET(request: NextRequest) {
       l.total,
       l.adelantos,
       l.prestamos,
+      l.pagadoPorViaje,
       l.liquido,
     ]),
-    { etiqueta: "Total", columnas: [2, 3, 4, 5, 6, 7, 8, 9] },
+    { etiqueta: "Total", columnas: [2, 3, 4, 5, 6, 7, 8, 9, 10] },
   );
   detalle.liquidaciones.forEach((_, i) => {
-    const celda = hojaPilotos.getCell(4 + i, 9);
+    const celda = hojaPilotos.getCell(4 + i, 10);
     celda.font = { bold: true, color: { argb: AZUL } };
   });
 

@@ -4,7 +4,7 @@ import { Suspense, type ReactNode } from "react";
 import { RESPONSABLES } from "@/lib/constantes";
 import type { Params } from "@/lib/filtros";
 import { formatoQ, formatoQCorto, cantidad } from "@/lib/formato";
-import { obtenerReporte, resolverPeriodo, type Semana } from "@/lib/reporte";
+import { gastosDe, obtenerReporte, resolverPeriodo, type Semana } from "@/lib/reporte";
 import {
   BarraHerramientas,
   Campo,
@@ -140,7 +140,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             icono: "bomba",
             tono: "acento",
             nota: total.gastos
-              ? `Diésel ${formatoQCorto(total.diesel)} · Repuestos ${formatoQCorto(total.repuestos)}`
+              ? `Diésel ${formatoQCorto(total.diesel)} · Repuestos ${formatoQCorto(total.repuestos)}${total.pilotos ? ` · Pilotos ${formatoQCorto(total.pilotos)}` : ""}`
               : "Sin gastos en el rango",
           },
           {
@@ -157,7 +157,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             valor: firmado(resultado),
             icono: resultado < 0 ? "tendenciaBaja" : "tendencia",
             destacado: true,
-            nota: "Fletes menos diésel y repuestos",
+            nota: "Fletes menos diésel, repuestos y pagos a pilotos",
           },
         ]}
       />
@@ -293,7 +293,7 @@ function TarjetaGrafica({
   gastos: number;
   resultado: number;
 }) {
-  const resultados = semanas.map((s) => ({ semana: s.semana, r: s.ingresos - s.diesel - s.repuestos }));
+  const resultados = semanas.map((s) => ({ semana: s.semana, r: s.ingresos - gastosDe(s) }));
   const mejor = resultados.reduce((a, b) => (b.r > a.r ? b : a));
   const promedio = resultado / semanas.length;
 
@@ -333,7 +333,7 @@ function TarjetaGrafica({
         </li>
         <li className="inline-flex items-center gap-1.5">
           <span aria-hidden className="size-2.5 rounded-[3px] bg-acento" />
-          Gastos <span className="text-tenue max-sm:hidden">· diésel + repuestos</span>
+          Gastos <span className="text-tenue max-sm:hidden">· diésel, repuestos y pagos a pilotos</span>
         </li>
         <li className="inline-flex items-center gap-1.5 text-tenue">
           <span aria-hidden className="text-[9px] font-bold">
@@ -366,7 +366,7 @@ function DatoPie({ etiqueta, punto, children }: { etiqueta: string; punto?: stri
 
 function GraficaSemanal({ semanas }: { semanas: Semana[] }) {
   const series = semanas.map((s) => {
-    const gastos = s.diesel + s.repuestos;
+    const gastos = gastosDe(s);
     return { ...s, gastos, resultado: s.ingresos - gastos };
   });
   const tope = techoBonito(Math.max(1, ...series.flatMap((s) => [s.ingresos, s.gastos])));
@@ -466,6 +466,12 @@ function GraficaSemanal({ semanas }: { semanas: Semana[] }) {
                       <span>Repuestos</span>
                       <span className="tabular-nums">{formatoQ(s.repuestos)}</span>
                     </p>
+                    {s.pilotos > 0 && (
+                      <p className="flex justify-between gap-3 pl-4 text-slate-400">
+                        <span>Pagos a pilotos</span>
+                        <span className="tabular-nums">{formatoQ(s.pilotos)}</span>
+                      </p>
+                    )}
                   </div>
                   <p className="mt-2.5 flex items-center justify-between gap-3 border-t border-white/15 pt-2.5">
                     <span className="text-plata">Resultado</span>
@@ -502,7 +508,15 @@ function FilaTooltip({ color, etiqueta, valor }: { color: string; etiqueta: stri
 
 // ——— Detalle por semana: tarjetas en celular, tabla en md+ ———
 
-type Totales = { viajes: number; ingresos: number; diesel: number; repuestos: number; resultado: number; margen: number };
+type Totales = {
+  viajes: number;
+  ingresos: number;
+  diesel: number;
+  repuestos: number;
+  pilotos: number;
+  resultado: number;
+  margen: number;
+};
 
 function Margen({ valor }: { valor: number | null }) {
   if (valor === null) return <span className="text-suave">—</span>;
@@ -510,7 +524,7 @@ function Margen({ valor }: { valor: number | null }) {
 }
 
 function TarjetaSemana({ s }: { s: Semana }) {
-  const r = s.ingresos - s.diesel - s.repuestos;
+  const r = s.ingresos - gastosDe(s);
   return (
     <li className={`${claseTarjetaMovil} border-l-4 p-3 ${r < 0 ? "border-l-peligro" : "border-l-exito"}`}>
       <div className="flex items-center justify-between gap-3">
@@ -522,12 +536,13 @@ function TarjetaSemana({ s }: { s: Semana }) {
         </div>
         <Resultado valor={r} />
       </div>
-      <dl className="mt-2 grid grid-cols-3 gap-2 border-t border-borde pt-2">
+      <dl className="mt-2 grid grid-cols-4 gap-2 border-t border-borde pt-2">
         {(
           [
             ["Ingresos", s.ingresos],
             ["Diésel", s.diesel],
             ["Repuestos", s.repuestos],
+            ["Pilotos", s.pilotos],
           ] as const
         ).map(([e, v]) => (
           <div key={e} className="min-w-0">
@@ -568,13 +583,14 @@ function DetalleSemanas({ semanas, total }: { semanas: Semana[]; total: Totales 
               <th className="text-right">Ingresos</th>
               <th className="text-right">Diésel</th>
               <th className="text-right">Repuestos</th>
+              <th className="text-right">Pilotos</th>
               <th className="text-right">Margen</th>
               <th className="text-right">Resultado</th>
             </tr>
           </thead>
           <tbody>
             {semanas.map((s) => {
-              const r = s.ingresos - s.diesel - s.repuestos;
+              const r = s.ingresos - gastosDe(s);
               return (
                 <tr key={s.semana} className={claseFila}>
                   <td>
@@ -589,6 +605,7 @@ function DetalleSemanas({ semanas, total }: { semanas: Semana[]; total: Totales 
                   <td className="text-right font-medium tabular-nums text-tinta">{formatoQ(s.ingresos)}</td>
                   <td className="text-right tabular-nums text-tenue">{formatoQ(s.diesel)}</td>
                   <td className="text-right tabular-nums text-tenue">{formatoQ(s.repuestos)}</td>
+                  <td className="text-right tabular-nums text-tenue">{formatoQ(s.pilotos)}</td>
                   <td className="text-right tabular-nums">
                     <Margen valor={pctMargen(r, s.ingresos)} />
                   </td>
@@ -606,6 +623,7 @@ function DetalleSemanas({ semanas, total }: { semanas: Semana[]; total: Totales 
               <td className="text-right">{formatoQ(total.ingresos)}</td>
               <td className="text-right">{formatoQ(total.diesel)}</td>
               <td className="text-right">{formatoQ(total.repuestos)}</td>
+              <td className="text-right">{formatoQ(total.pilotos)}</td>
               <td className="text-right">
                 <Margen valor={total.ingresos ? total.margen : null} />
               </td>

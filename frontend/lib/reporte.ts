@@ -3,12 +3,18 @@ import {
   camiones,
   db,
   gastos,
-  movimientosPiloto,
   pilotos,
   viajes,
 } from "./db";
-import { anioSemana, hoyISO } from "./formato";
-import { calcularLiquidacion } from "./liquidacion";
+import { anioSemana, fechasDeSemanas, hoyISO } from "./formato";
+import {
+  calcularLiquidacion,
+  descuentosPorPiloto,
+  movimientosEnSemanas,
+  pilotosConRecibo,
+  SIN_VIAJES,
+  viajesEntregadosPorPiloto,
+} from "./liquidacion";
 import { paramNumero, type Params } from "./filtros";
 
 export type Periodo = { anio: number; desde: number; hasta: number };
@@ -19,7 +25,15 @@ export type Semana = {
   ingresos: number;
   diesel: number;
   repuestos: number;
+  /** Pagos de viajes a pilotos que cobran diario. */
+  pilotos: number;
 };
+
+/** Todos los gastos de una semana (o de los totales). */
+export const gastosDe = (s: { diesel: number; repuestos: number; pilotos: number }) =>
+  s.diesel + s.repuestos + s.pilotos;
+
+const CAMPO_CATEGORIA = { Diesel: "diesel", Repuestos: "repuestos", "Pago piloto": "pilotos" } as const;
 
 // Años con datos (más reciente primero) y el periodo pedido en la URL.
 // Por defecto: el año más reciente con datos, semanas 1 a 53.
@@ -129,13 +143,13 @@ export async function obtenerReporte({ anio, desde, hasta }: Periodo) {
   const mapa = new Map<number, Semana>();
   const fila = (semana: number) => {
     if (!mapa.has(semana))
-      mapa.set(semana, { semana, viajes: 0, ingresos: 0, diesel: 0, repuestos: 0 });
+      mapa.set(semana, { semana, viajes: 0, ingresos: 0, diesel: 0, repuestos: 0, pilotos: 0 });
     return mapa.get(semana)!;
   };
   for (const v of viajesSemana)
     Object.assign(fila(v.semana), { viajes: v.viajes, ingresos: v.ingresos });
   for (const g of gastosSemana)
-    fila(g.semana)[g.categoria === "Diesel" ? "diesel" : "repuestos"] += g.monto;
+    fila(g.semana)[CAMPO_CATEGORIA[g.categoria]] += g.monto;
   const semanas = [...mapa.values()].sort((a, b) => a.semana - b.semana);
 
   const total = semanas.reduce(
@@ -144,10 +158,11 @@ export async function obtenerReporte({ anio, desde, hasta }: Periodo) {
       ingresos: t.ingresos + s.ingresos,
       diesel: t.diesel + s.diesel,
       repuestos: t.repuestos + s.repuestos,
+      pilotos: t.pilotos + s.pilotos,
     }),
-    { viajes: 0, ingresos: 0, diesel: 0, repuestos: 0 },
+    { viajes: 0, ingresos: 0, diesel: 0, repuestos: 0, pilotos: 0 },
   );
-  const gastosTotal = total.diesel + total.repuestos;
+  const gastosTotal = gastosDe(total);
   const resultado = total.ingresos - gastosTotal;
 
   return {
@@ -168,11 +183,12 @@ export async function obtenerReporte({ anio, desde, hasta }: Periodo) {
 
 export type Reporte = Awaited<ReturnType<typeof obtenerReporte>>;
 
-const SIN_VIAJES = { cantidadViajes: 0, pagoViajes: 0 };
-
 // Detalle fila por fila para el Excel: viajes, gastos y liquidación de pilotos.
 export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
-  const [listaViajes, listaGastos, listaPilotos, viajesPorPiloto, movimientos] =
+  // La liquidación paga cada viaje por su día de entrega: las semanas pedidas
+  // se pasan a fechas (lunes de la primera a domingo de la última).
+  const fechas = fechasDeSemanas(anio, desde, hasta);
+  const [listaViajes, listaGastos, listaPilotos, viajesDe, descuentosDe] =
     await Promise.all([
       db
         .select({
@@ -188,6 +204,7 @@ export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
           estatus: viajes.estatus,
           tarifaFlete: viajes.tarifaFlete,
           pagoChofer: viajes.pagoChofer,
+          fechaEntrega: viajes.fechaEntrega,
         })
         .from(viajes)
         .leftJoin(camiones, eq(viajes.camionId, camiones.id))
@@ -200,39 +217,19 @@ export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
         .leftJoin(camiones, eq(gastos.camionId, camiones.id))
         .where(and(eq(gastos.anio, anio), between(gastos.semana, desde, hasta)))
         .orderBy(asc(gastos.categoria), asc(gastos.fecha), asc(gastos.id)),
-      db.select().from(pilotos).where(eq(pilotos.activo, true)).orderBy(asc(pilotos.nombre)),
-      db
-        .select({
-          pilotoId: viajes.pilotoId,
-          cantidadViajes: count(),
-          pagoViajes: sum(viajes.pagoChofer).mapWith(Number),
-        })
-        .from(viajes)
-        .where(
-          and(
-            eq(viajes.anio, anio),
-            between(viajes.semana, desde, hasta),
-            eq(viajes.estatus, "Entregado"),
-          ),
-        )
-        .groupBy(viajes.pilotoId),
-      db
-        .select()
-        .from(movimientosPiloto)
-        .where(
-          and(
-            eq(movimientosPiloto.anio, anio),
-            between(movimientosPiloto.semana, desde, hasta),
-          ),
-        ),
+      db.select().from(pilotos).orderBy(asc(pilotos.nombre)),
+      viajesEntregadosPorPiloto(fechas.desde, fechas.hasta),
+      // Ya sumados por piloto y tipo en la base.
+      descuentosPorPiloto(movimientosEnSemanas(anio, desde, hasta)),
     ]);
 
-  const liquidaciones = listaPilotos.map((p) => ({
-    piloto: p.nombre,
+  // Activos, más los inactivos que tuvieron viajes o descuentos en el periodo.
+  const liquidaciones = pilotosConRecibo(listaPilotos, viajesDe, descuentosDe).map((p) => ({
+    piloto: p.activo ? p.nombre : `${p.nombre} (inactivo)`,
     ...calcularLiquidacion(
       p,
-      viajesPorPiloto.find((v) => v.pilotoId === p.id) ?? SIN_VIAJES,
-      movimientos.filter((m) => m.pilotoId === p.id),
+      viajesDe(p.id) ?? SIN_VIAJES,
+      descuentosDe(p.id),
     ),
   }));
 

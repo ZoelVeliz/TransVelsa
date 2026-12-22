@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { Metadata } from "next";
 import { io } from "next/cache";
 import { Suspense, type ReactNode } from "react";
@@ -38,6 +38,8 @@ export default function PaginaChofer({ params }: PageProps<"/c/[token]">) {
 
 const DIAS_ENTREGADOS = 7;
 const MAX_ENTREGADOS = 10;
+// Tope de seguridad: un chofer no debería tener más viajes pendientes que esto.
+const MAX_ACTIVOS = 50;
 
 async function Inicio({ params }: { params: PageProps<"/c/[token]">["params"] }) {
   const { token } = await params;
@@ -49,36 +51,46 @@ async function Inicio({ params }: { params: PageProps<"/c/[token]">["params"] })
   const hoy = hoyISO();
 
   // Solo las columnas que se muestran.
-  const filas: Viaje[] = await db
-    .select({
-      id: viajes.id,
-      pedido: viajes.pedido,
-      fecha: viajes.fecha,
-      destino: viajes.destino,
-      producto: viajes.producto,
-      planta: viajes.planta,
-      placa: camiones.placa,
-      estatus: viajes.estatus,
-    })
-    .from(viajes)
-    .innerJoin(camiones, eq(camiones.id, viajes.camionId))
-    .where(
-      and(
-        eq(viajes.pilotoId, piloto.id),
-        or(
-          inArray(viajes.estatus, ["Programado", "En ruta"]),
-          and(eq(viajes.estatus, "Entregado"), gte(viajes.fecha, sumarDias(hoy, -DIAS_ENTREGADOS))),
+  const columnas = {
+    id: viajes.id,
+    pedido: viajes.pedido,
+    fecha: viajes.fecha,
+    destino: viajes.destino,
+    producto: viajes.producto,
+    planta: viajes.planta,
+    placa: camiones.placa,
+    estatus: viajes.estatus,
+  };
+  // Dos consultas con límite en la base (nunca se trae todo el historial):
+  // los pendientes (programados y en ruta) y los últimos entregados.
+  // Los entregados se listan por el día en que se entregaron (los viajes de
+  // antes de guardarlo, por su fecha programada).
+  const diaEntrega = sql<string>`to_char(coalesce(${viajes.fechaEntrega}, ${viajes.fecha}), 'YYYY-MM-DD')`;
+  const [activos, entregados]: [Viaje[], Viaje[]] = await Promise.all([
+    db
+      .select(columnas)
+      .from(viajes)
+      .innerJoin(camiones, eq(camiones.id, viajes.camionId))
+      .where(and(eq(viajes.pilotoId, piloto.id), inArray(viajes.estatus, ["Programado", "En ruta"])))
+      .orderBy(asc(viajes.fecha), asc(viajes.id))
+      .limit(MAX_ACTIVOS),
+    db
+      .select({ ...columnas, fecha: diaEntrega })
+      .from(viajes)
+      .innerJoin(camiones, eq(camiones.id, viajes.camionId))
+      .where(
+        and(
+          eq(viajes.pilotoId, piloto.id),
+          eq(viajes.estatus, "Entregado"),
+          gte(diaEntrega, sumarDias(hoy, -DIAS_ENTREGADOS)),
         ),
-      ),
-    )
-    .orderBy(asc(viajes.fecha), asc(viajes.id));
+      )
+      .orderBy(desc(diaEntrega), desc(viajes.id))
+      .limit(MAX_ENTREGADOS),
+  ]);
 
-  const enRuta = filas.filter((v) => v.estatus === "En ruta");
-  const proximos = filas.filter((v) => v.estatus === "Programado");
-  const entregados = filas
-    .filter((v) => v.estatus === "Entregado")
-    .reverse()
-    .slice(0, MAX_ENTREGADOS);
+  const enRuta = activos.filter((v) => v.estatus === "En ruta");
+  const proximos = activos.filter((v) => v.estatus === "Programado");
   const nombre = piloto.nombre.trim().split(/\s+/)[0] ?? piloto.nombre;
 
   return (

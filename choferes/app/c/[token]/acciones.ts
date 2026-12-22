@@ -32,7 +32,12 @@ async function cambiarEstatus(
     // Columnas timestamp sin zona: se guarda en UTC explícito (la oficina y
     // Drizzle las leen como UTC), sin depender del TimeZone de la sesión.
     const ahora = sql`(now() at time zone 'utc')`;
-    const marca = hacia === "En ruta" ? { enRutaEn: ahora } : { entregadoEn: ahora };
+    // Al entregar también se guarda el día (hora de Guatemala): con él la
+    // oficina liquida el viaje, aunque se haya programado para otro día.
+    const marca =
+      hacia === "En ruta"
+        ? { enRutaEn: ahora }
+        : { entregadoEn: ahora, fechaEntrega: sql<string>`(now() at time zone 'America/Guatemala')::date` };
     const filas = await db
       .update(viajes)
       .set({ estatus: hacia, ...marca })

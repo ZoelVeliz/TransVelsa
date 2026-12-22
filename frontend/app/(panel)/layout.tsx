@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { AutoActualizar } from "@/components/auto-actualizar";
 import { BarraSuperior, MenuUsuario } from "@/components/barra-superior";
 import { PaletaComandos } from "@/components/comandos";
 import { Confirmador } from "@/components/confirmar";
@@ -38,6 +39,7 @@ export default function LayoutPanel({ children }: LayoutProps<"/">) {
       <PaletaComandos />
       <Confirmador />
       <Destello />
+      <AutoActualizar />
     </>
   );
 }

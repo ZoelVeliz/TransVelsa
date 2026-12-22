@@ -12,6 +12,9 @@
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
     "db:usuarios": "tsx --env-file=.env scripts/migrar-usuarios.ts",
     "db:gastos-camion": "tsx --env-file=.env scripts/migrar-gastos-camion.ts",
+    "db:fecha-entrega": "tsx --env-file=.env scripts/migrar-fecha-entrega.ts",
+    "db:entrega-programada": "tsx --env-file=.env scripts/migrar-entrega-programada.ts",
+    "db:pago-viaje": "tsx --env-file=.env scripts/migrar-pago-viaje.ts",
     "usuario:admin": "tsx --env-file=.env scripts/crear-admin.ts"
   },
   "dependencies": {

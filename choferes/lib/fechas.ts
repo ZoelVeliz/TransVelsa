@@ -52,3 +52,25 @@ export function anioSemana(iso: string) {
   const semana = Math.ceil(((+fecha - +inicio) / 86400000 + 1) / 7);
   return { anio: fecha.getUTCFullYear(), semana };
 }
+
+const horaGuatemala = new Intl.DateTimeFormat("es-GT", {
+  timeZone: "America/Guatemala",
+  hour: "2-digit",
+  minute: "2-digit",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hourCycle: "h23",
+});
+
+/**
+ * Momento exacto -> "14:05" si fue hoy (hora de Guatemala), si no "14:05 · 16/11".
+ * Las marcas de la app se guardan en UTC y Drizzle las lee como UTC.
+ */
+export function horaCorta(momento: Date, hoy: string) {
+  const p = Object.fromEntries(horaGuatemala.formatToParts(momento).map((x) => [x.type, x.value]));
+  const dos = (v: string) => v.padStart(2, "0");
+  const hora = `${dos(p.hour)}:${dos(p.minute)}`;
+  const dia = `${p.year}-${dos(p.month)}-${dos(p.day)}`;
+  return dia === hoy ? hora : `${hora} · ${dos(p.day)}/${dos(p.month)}`;
+}

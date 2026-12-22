@@ -4,12 +4,20 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
 import { Icono } from "./iconos";
 
-const MINIMO_ENTRE_RECARGAS = 15_000;
-const CADA = 120_000;
+const MINIMO_ENTRE_RECARGAS = 10_000;
+const CADA = 30_000;
+
+/** Escribiendo en un campo o con una ventana de confirmación abierta: no recargar. */
+function ocupado() {
+  const activo = document.activeElement;
+  if (activo instanceof HTMLElement && activo.closest("input, textarea, select")) return true;
+  return document.querySelector("dialog[open]") !== null;
+}
 
 /**
  * Botón "Actualizar" + recarga automática de los datos (sin recargar la página)
- * al volver a la app, al recuperar la señal y cada 2 minutos con la app abierta.
+ * al volver a la app, al recuperar la señal y cada 30 segundos con la app
+ * abierta, salvo que la persona esté a media tarea.
  */
 export function Actualizar() {
   const router = useRouter();
@@ -19,7 +27,7 @@ export function Actualizar() {
   useEffect(() => {
     ultima.current = Date.now();
     const recargar = (forzar = false) => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || ocupado()) return;
       if (!forzar && Date.now() - ultima.current < MINIMO_ENTRE_RECARGAS) return;
       ultima.current = Date.now();
       startTransition(() => router.refresh());

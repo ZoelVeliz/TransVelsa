@@ -71,10 +71,15 @@ export function FormularioPedido({
           ))}
         </select>
       </Campo>
-      <div className="grid grid-cols-[1fr_7rem] gap-3">
-        <Campo etiqueta="Fecha del viaje">
-          <input name="fecha" type="date" required defaultValue={hoy} className={`${claseCampo} cifra`} />
+      <div className="grid grid-cols-2 gap-3">
+        <Campo etiqueta="Fecha de carga">
+          <input name="fecha" type="date" required min="2000-01-01" defaultValue={hoy} className={`${claseCampo} cifra px-3`} />
         </Campo>
+        <Campo etiqueta="Fecha de entrega">
+          <input name="entregaProgramada" type="date" required min="2000-01-01" className={`${claseCampo} cifra px-3`} />
+        </Campo>
+      </div>
+      <div className="w-32">
         <Campo etiqueta="Planta">
           <input name="planta" required defaultValue="SM" maxLength={20} className={`${claseCampo} uppercase`} />
         </Campo>
