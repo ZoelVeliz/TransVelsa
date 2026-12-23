@@ -257,6 +257,49 @@ export function BarraHerramientas({ children }: { children: ReactNode }) {
   );
 }
 
+// Descarga un .xlsx. Sin datos no hay href: ni el clic, ni el teclado, ni un
+// lector de pantalla pueden activarlo.
+export function BotonExcel({
+  url,
+  deshabilitado = false,
+  etiqueta,
+  nota,
+}: {
+  url: string;
+  deshabilitado?: boolean;
+  /** Nombre accesible del enlace, por ejemplo "Descargar reporte en Excel (XLSX)". */
+  etiqueta: string;
+  /** Línea corta bajo el botón: qué se exporta. */
+  nota: string;
+}) {
+  return (
+    <div className="flex flex-col items-stretch gap-1.5 max-sm:w-full sm:items-end">
+      <a
+        href={deshabilitado ? undefined : url}
+        download={deshabilitado ? undefined : true}
+        role={deshabilitado ? "link" : undefined}
+        aria-disabled={deshabilitado || undefined}
+        aria-describedby="nota-excel"
+        aria-label={etiqueta}
+        className={`${claseBotonPrimario} group gap-2.5 sm:h-10 sm:px-4`}
+      >
+        <Icono nombre="hoja" />
+        Descargar Excel
+        <span className="rounded-[5px] bg-white/18 px-1.5 py-0.5 text-[10px] leading-3 font-bold tracking-[0.06em] ring-1 ring-white/25 ring-inset group-aria-disabled:bg-white group-aria-disabled:ring-borde">
+          XLSX
+        </span>
+        <Icono
+          nombre="descargar"
+          className="size-4 opacity-80 transition-transform group-hover:translate-y-0.5"
+        />
+      </a>
+      <span id="nota-excel" className="text-center text-[11px] leading-4 text-tenue sm:text-right">
+        {nota}
+      </span>
+    </div>
+  );
+}
+
 // Fondo propio para separar el formulario de alta de la tabla.
 export function PanelAlta({
   children,

@@ -17,6 +17,7 @@ import { BotonBorrar, Formulario } from "@/components/interactivos";
 import { Paginacion } from "@/components/paginacion";
 import {
   BarraHerramientas,
+  BotonExcel,
   Campo,
   Cargando,
   claseBotonSecundario,
@@ -116,6 +117,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const entradasGeneral = saldos.reduce((s, c) => s + c.entradas, 0);
   const salidasGeneral = saldos.reduce((s, c) => s + c.salidas, 0);
   const hayFiltro = Boolean(filtro.cuenta || filtro.tipo || filtro.fechaDesde || filtro.fechaHasta);
+  // El Excel usa solo las fechas: siempre trae todas las cuentas y todos los tipos.
+  const paramsExcel = new URLSearchParams();
+  if (filtro.fechaDesde) paramsExcel.set("fechaDesde", filtro.fechaDesde);
+  if (filtro.fechaHasta) paramsExcel.set("fechaHasta", filtro.fechaHasta);
+  const urlExcel = `/movimientos/excel${paramsExcel.size ? `?${paramsExcel}` : ""}`;
   const neto = totales.entradas - totales.salidas;
   // Celular: los asientos se agrupan por día, en el mismo orden en que llegan.
   const dias: { fecha: string; asientos: Asiento[] }[] = [];
@@ -287,6 +293,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             <input name="fechaHasta" type="date" defaultValue={filtro.fechaHasta} className={claseInput} />
           </Campo>
         </Filtros>
+        <BotonExcel
+          url={urlExcel}
+          etiqueta="Descargar reporte de gastos y cuentas en Excel (XLSX)"
+          nota={`Gastos y cuentas · ${paramsExcel.size ? "las fechas filtradas" : "todo el historial"}`}
+        />
       </BarraHerramientas>
 
       <Tarjeta

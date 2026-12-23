@@ -12,6 +12,7 @@ import { BotonBorrar, Formulario } from "@/components/interactivos";
 import { Paginacion } from "@/components/paginacion";
 import {
   BarraHerramientas,
+  BotonExcel,
   Campo,
   Cargando,
   claseBotonSecundario,
@@ -194,6 +195,14 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     filtro.anio || filtro.semana || filtro.fechaDesde || filtro.fechaHasta || filtro.pagadoPor || filtroCamion,
   );
   const nTotal = nDiesel + nRepuestos + nPagos;
+  // El Excel de gastos y cuentas usa el periodo (año, semana y fechas); los
+  // filtros de persona y camión no aplican: trae todo.
+  const paramsExcel = new URLSearchParams();
+  if (filtro.anio) paramsExcel.set("anio", String(filtro.anio));
+  if (filtro.anio && filtro.semana) paramsExcel.set("semana", String(filtro.semana));
+  if (filtro.fechaDesde) paramsExcel.set("fechaDesde", filtro.fechaDesde);
+  if (filtro.fechaHasta) paramsExcel.set("fechaHasta", filtro.fechaHasta);
+  const urlExcel = `/movimientos/excel${paramsExcel.size ? `?${paramsExcel}` : ""}`;
 
   // Resumen legible de lo que se está viendo.
   const contexto: string[] = [];
@@ -446,6 +455,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             {cantidad(nTotal, "registro", "registros")}
           </span>
         </div>
+        <BotonExcel
+          url={urlExcel}
+          etiqueta="Descargar reporte de gastos y cuentas en Excel (XLSX)"
+          nota={`Gastos y cuentas · ${paramsExcel.size ? "el periodo filtrado" : "todo el historial"}`}
+        />
       </BarraHerramientas>
 
       {/* Lado a lado solo en pantallas muy anchas: con el menú lateral, a 1440px las tablas no caben completas. */}

@@ -96,28 +96,60 @@ export async function totalesAsientos(f: FiltroAsientos) {
   return { n: Number(r?.n ?? 0), entradas: Number(r?.entradas ?? 0), salidas: Number(r?.salidas ?? 0) };
 }
 
+const COLUMNAS_ASIENTO = sql`clave, movimiento_id, to_char(fecha, 'YYYY-MM-DD') as fecha, cuenta, tipo,
+  monto, descripcion, otra, saldo::float8 as saldo`;
+
+const aAsiento = (r: Record<string, unknown>): Asiento => ({
+  clave: String(r.clave),
+  movimientoId: r.movimiento_id == null ? null : Number(r.movimiento_id),
+  fecha: String(r.fecha),
+  cuenta: String(r.cuenta),
+  tipo: r.tipo as Asiento["tipo"],
+  monto: Number(r.monto),
+  descripcion: String(r.descripcion),
+  otra: r.otra == null ? null : String(r.otra),
+  saldo: Number(r.saldo),
+});
+
 /** Una página del libro, lo más reciente primero. */
 export async function listarAsientos(f: FiltroAsientos, limite: number, desde: number) {
   const { rows } = await db.execute<Record<string, unknown>>(sql`
     ${ASIENTOS}
-    select clave, movimiento_id, to_char(fecha, 'YYYY-MM-DD') as fecha, cuenta, tipo,
-      monto, descripcion, otra, saldo::float8 as saldo
+    select ${COLUMNAS_ASIENTO}
     from libro
     where ${donde(f)}
     order by fecha desc, creado_en desc, clave desc
     limit ${limite} offset ${desde}
   `);
-  return rows.map(
-    (r): Asiento => ({
-      clave: String(r.clave),
-      movimientoId: r.movimiento_id == null ? null : Number(r.movimiento_id),
-      fecha: String(r.fecha),
-      cuenta: String(r.cuenta),
-      tipo: r.tipo as Asiento["tipo"],
-      monto: Number(r.monto),
-      descripcion: String(r.descripcion),
-      otra: r.otra == null ? null : String(r.otra),
-      saldo: Number(r.saldo),
-    }),
-  );
+  return rows.map(aAsiento);
+}
+
+/**
+ * Todo el libro de un periodo en orden (lo más viejo primero), para el Excel.
+ * `inicial` es el saldo de cada cuenta antes de `fechaDesde` (0 sin fecha):
+ * inicial + los asientos del periodo = el saldo del último asiento.
+ */
+export async function libroDelPeriodo(f: Pick<FiltroAsientos, "fechaDesde" | "fechaHasta">) {
+  const [{ rows }, previos] = await Promise.all([
+    db.execute<Record<string, unknown>>(sql`
+      ${ASIENTOS}
+      select ${COLUMNAS_ASIENTO}
+      from libro
+      where ${donde(f)}
+      order by fecha, creado_en, clave
+    `),
+    f.fechaDesde
+      ? db.execute<{ cuenta: string; saldo: number }>(sql`
+          ${ASIENTOS}
+          select cuenta, sum(monto)::float8 as saldo
+          from asientos
+          where ${donde({ fechaHasta: undefined })} and fecha < ${f.fechaDesde}
+          group by cuenta
+        `)
+      : Promise.resolve({ rows: [] as { cuenta: string; saldo: number }[] }),
+  ]);
+  const inicial = Object.fromEntries(
+    CUENTAS.map((c) => [c, Number(previos.rows.find((r) => r.cuenta === c)?.saldo ?? 0)]),
+  ) as Record<string, number>;
+  return { asientos: rows.map(aAsiento), inicial };
 }

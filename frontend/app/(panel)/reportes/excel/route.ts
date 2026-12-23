@@ -1,29 +1,24 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import ExcelJS from "exceljs";
 import type { NextRequest } from "next/server";
 import { RESPONSABLES } from "@/lib/constantes";
+import {
+  agregarLogo,
+  aFecha,
+  AZUL,
+  BLANCO,
+  borde,
+  colorDeCuenta,
+  NEGRO,
+  pintar,
+  Q,
+  relleno,
+  respuestaExcel,
+  ROJO,
+  tabla,
+  titulo,
+} from "@/lib/excel";
 import { gastosDe, obtenerDetalle, obtenerReporte, resolverPeriodo } from "@/lib/reporte";
 import { exigirSesion, SinSesion } from "@/lib/sesion";
-
-// Colores de la marca en formato ARGB de Excel.
-const NEGRO = "FF0A0D14";
-const AZUL = "FF1D4ED8";
-const ROJO = "FFE11D2A";
-const GRIS = "FFF1F5F9";
-const BLANCO = "FFFFFFFF";
-const Q = '"Q"#,##0.00;[Red]-"Q"#,##0.00';
-
-// Mismos colores por persona que en la página (lib/constantes.ts).
-const COLOR_RESPONSABLE: Record<(typeof RESPONSABLES)[number]["nombre"], string> = {
-  Zoel: "FFF87171",
-  Darwin: "FFFDE047",
-  Mama: "FF4ADE80",
-  Joelmir: "FF7DD3FC",
-  "Caja chica": "FF1E3A8A",
-};
-// Rellenos oscuros que necesitan letra blanca.
-const OSCUROS = new Set(["FF1E3A8A"]);
 
 const ESTATUS_COLOR: Record<string, string> = {
   "Por asignar": "FFFFEDD5",
@@ -32,113 +27,6 @@ const ESTATUS_COLOR: Record<string, string> = {
   Entregado: "FFBBF7D0",
   Cancelado: "FFE2E8F0",
 };
-
-const relleno = (argb: string): ExcelJS.Fill => ({
-  type: "pattern",
-  pattern: "solid",
-  fgColor: { argb },
-});
-
-const borde: Partial<ExcelJS.Borders> = {
-  top: { style: "thin", color: { argb: "FFCBD5E1" } },
-  bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
-  left: { style: "thin", color: { argb: "FFCBD5E1" } },
-  right: { style: "thin", color: { argb: "FFCBD5E1" } },
-};
-
-// "2026-09-16" -> fecha real de Excel (sin corrimiento de zona horaria).
-const aFecha = (iso: string) => {
-  const [a, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(a, m - 1, d));
-};
-
-type Columna = {
-  titulo: string;
-  ancho: number;
-  formato?: string;
-  alinear?: "left" | "center" | "right";
-};
-
-// Escribe una tabla con encabezado negro, bordes, filtro y fila de total opcional.
-function tabla(
-  hoja: ExcelJS.Worksheet,
-  filaInicio: number,
-  columnas: Columna[],
-  filas: (string | number | Date)[][],
-  total?: { etiqueta: string; columnas: number[] },
-) {
-  columnas.forEach((c, i) => {
-    const col = hoja.getColumn(i + 1);
-    col.width = Math.max(col.width ?? 0, c.ancho);
-  });
-
-  const encabezado = hoja.getRow(filaInicio);
-  columnas.forEach((c, i) => {
-    const celda = encabezado.getCell(i + 1);
-    celda.value = c.titulo;
-    celda.font = { bold: true, color: { argb: BLANCO } };
-    celda.fill = relleno(NEGRO);
-    celda.alignment = { horizontal: c.alinear ?? "left", vertical: "middle" };
-    celda.border = borde;
-  });
-  encabezado.height = 22;
-
-  filas.forEach((valores, r) => {
-    const fila = hoja.getRow(filaInicio + 1 + r);
-    valores.forEach((v, i) => {
-      const celda = fila.getCell(i + 1);
-      celda.value = v;
-      celda.border = borde;
-      celda.alignment = { horizontal: columnas[i].alinear ?? "left" };
-      if (columnas[i].formato) celda.numFmt = columnas[i].formato!;
-      if (r % 2 === 1) celda.fill = relleno("FFF8FAFC");
-    });
-  });
-
-  const ultima = filaInicio + filas.length;
-  if (total && filas.length > 0) {
-    const fila = hoja.getRow(ultima + 1);
-    columnas.forEach((c, i) => {
-      const celda = fila.getCell(i + 1);
-      celda.fill = relleno(GRIS);
-      celda.font = { bold: true };
-      celda.border = { ...borde, top: { style: "medium", color: { argb: NEGRO } } };
-      celda.alignment = { horizontal: c.alinear ?? "left" };
-      if (c.formato) celda.numFmt = c.formato;
-    });
-    fila.getCell(1).value = total.etiqueta;
-    for (const n of total.columnas) {
-      const letra = hoja.getColumn(n).letter;
-      fila.getCell(n).value = {
-        formula: `SUM(${letra}${filaInicio + 1}:${letra}${ultima})`,
-      };
-    }
-  }
-
-  if (filas.length > 0) {
-    hoja.autoFilter = {
-      from: { row: filaInicio, column: 1 },
-      to: { row: ultima, column: columnas.length },
-    };
-  }
-  return ultima + (total ? 1 : 0);
-}
-
-function titulo(hoja: ExcelJS.Worksheet, texto: string, subtitulo: string, columnas: number) {
-  hoja.mergeCells(1, 1, 1, columnas);
-  const t = hoja.getCell(1, 1);
-  t.value = texto;
-  t.font = { bold: true, size: 14, color: { argb: BLANCO } };
-  t.fill = relleno(AZUL);
-  t.alignment = { vertical: "middle", horizontal: "center" };
-  hoja.getRow(1).height = 26;
-
-  hoja.mergeCells(2, 1, 2, columnas);
-  const s = hoja.getCell(2, 1);
-  s.value = subtitulo;
-  s.font = { italic: true, color: { argb: "FF475569" } };
-  s.alignment = { horizontal: "center" };
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -169,13 +57,7 @@ export async function GET(request: NextRequest) {
   resumen.getColumn(2).width = 14;
   resumen.getColumn(3).width = 18;
 
-  try {
-    const logo = await readFile(path.join(process.cwd(), "public", "Transveliz.jpeg"));
-    const id = libro.addImage({ buffer: logo as unknown as ExcelJS.Buffer, extension: "jpeg" });
-    resumen.addImage(id, { tl: { col: 3.2, row: 0 }, ext: { width: 130, height: 130 } });
-  } catch {
-    // Sin logo el reporte sigue siendo válido.
-  }
+  await agregarLogo(libro, resumen, 3.2, 130);
 
   resumen.getCell("A1").value = "TRANSVELSA";
   resumen.getCell("A1").font = { bold: true, size: 20, color: { argb: NEGRO } };
@@ -387,12 +269,7 @@ export async function GET(request: NextRequest) {
     );
     // Como en el Excel original: el año se pinta con el color de quien pagó.
     lista.forEach((g, i) => {
-      const color = COLOR_RESPONSABLE[g.pagadoPor as keyof typeof COLOR_RESPONSABLE] ?? BLANCO;
-      for (const col of [1, 6]) {
-        const celda = hoja.getCell(4 + i, col);
-        celda.fill = relleno(color);
-        if (OSCUROS.has(color)) celda.font = { ...celda.font, color: { argb: BLANCO } };
-      }
+      for (const col of [1, 6]) pintar(hoja.getCell(4 + i, col), colorDeCuenta(g.pagadoPor));
     });
   }
 
@@ -436,13 +313,5 @@ export async function GET(request: NextRequest) {
     celda.font = { bold: true, color: { argb: AZUL } };
   });
 
-  const buffer = await libro.xlsx.writeBuffer();
-  const nombre = `Reporte-TransVelsa-${anio}-S${desde}-S${hasta}.xlsx`;
-  return new Response(buffer as ArrayBuffer, {
-    headers: {
-      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="${nombre}"`,
-      "Cache-Control": "no-store",
-    },
-  });
+  return respuestaExcel(libro, `Reporte-TransVelsa-${anio}-S${desde}-S${hasta}.xlsx`);
 }
