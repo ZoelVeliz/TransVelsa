@@ -1,11 +1,12 @@
 "use server";
 
 import { randomBytes } from "node:crypto";
-import { and, between, count, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, between, count, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import {
   CATEGORIAS_GASTO,
   ESTATUS_ASIGNADO,
+  pagoDeTarifa,
   RESPONSABLES,
   TIPOS_MOVIMIENTO,
   TIPOS_MOVIMIENTO_CAJA,
@@ -101,7 +102,8 @@ async function ejecutar(fn: () => Promise<unknown>): Promise<Estado> {
 // ---- Viajes ----
 
 // Camión y piloto existen y están activos. En una edición se acepta el que el
-// viaje ya tenía aunque se haya desactivado después.
+// viaje ya tenía aunque se haya desactivado después. Devuelve si el piloto
+// cobra diario (define qué precio de la tarifa le toca).
 async function exigirActivos(
   camionId: number,
   pilotoId: number,
@@ -109,13 +111,14 @@ async function exigirActivos(
 ) {
   const [[camion], [piloto]] = await Promise.all([
     db.select({ activo: camiones.activo }).from(camiones).where(eq(camiones.id, camionId)),
-    db.select({ activo: pilotos.activo }).from(pilotos).where(eq(pilotos.id, pilotoId)),
+    db.select({ activo: pilotos.activo, pagoDiario: pilotos.pagoDiario }).from(pilotos).where(eq(pilotos.id, pilotoId)),
   ]);
   if (!camion || !piloto) throw new ErrorCampo("Ese camión o piloto ya no existe. Actualiza la página.");
   if (!camion.activo && camionId !== actuales.camionId)
     throw new ErrorCampo("Ese camión está desactivado. Actívalo en Tarifario y choferes o elige otro.");
   if (!piloto.activo && pilotoId !== actuales.pilotoId)
     throw new ErrorCampo("Ese piloto está desactivado. Actívalo en Tarifario y choferes o elige otro.");
+  return { pagoDiario: piloto.pagoDiario };
 }
 
 export async function crearViaje(_: Estado, form: FormData) {
@@ -129,7 +132,7 @@ export async function crearViaje(_: Estado, form: FormData) {
     if (!tarifa) throw new ErrorCampo("Selecciona un destino del tarifario");
     const camionId = id(form, "camionId", "la placa");
     const pilotoId = id(form, "pilotoId", "el piloto");
-    await exigirActivos(camionId, pilotoId);
+    const { pagoDiario } = await exigirActivos(camionId, pilotoId);
     await db.insert(viajes).values({
       pedido: texto(form, "pedido", "Pedido"),
       fecha: dia,
@@ -141,7 +144,7 @@ export async function crearViaje(_: Estado, form: FormData) {
       destino: tarifa.destino,
       producto: tarifa.producto,
       tarifaFlete: tarifa.monto,
-      pagoChofer: tarifa.pagoChofer,
+      pagoChofer: pagoDeTarifa(tarifa, pagoDiario),
       estatus: opcion(form, "estatus", ESTATUS_ASIGNADO),
     });
   });
@@ -225,14 +228,27 @@ export async function editarViaje(viajeId: number, _: Estado, form: FormData) {
 
 // Da camión y piloto a un viaje "Por asignar" y lo deja Programado. El WHERE
 // exige que siga por asignar: si otra persona ya lo asignó, no se pisa.
+// El pago al chofer se fija aquí, con el precio de su tarifa que le toca a ese
+// piloto (con base o diario); si el destino ya no está en el tarifario, se
+// conserva el que traía.
 export async function asignarViaje(viajeId: number, _: Estado, form: FormData) {
   return ejecutar(async () => {
     const camionId = id(form, "camionId", "el camión");
     const pilotoId = id(form, "pilotoId", "el piloto");
-    await exigirActivos(camionId, pilotoId);
+    const { pagoDiario } = await exigirActivos(camionId, pilotoId);
+    const [tarifa] = await db
+      .select({ pagoChofer: tarifas.pagoChofer, pagoDiario: tarifas.pagoDiario })
+      .from(tarifas)
+      .innerJoin(viajes, and(eq(viajes.destino, tarifas.destino), eq(viajes.producto, tarifas.producto)))
+      .where(eq(viajes.id, viajeId));
     const filas = await db
       .update(viajes)
-      .set({ camionId, pilotoId, estatus: "Programado" })
+      .set({
+        camionId,
+        pilotoId,
+        estatus: "Programado",
+        ...(tarifa && { pagoChofer: pagoDeTarifa(tarifa, pagoDiario) }),
+      })
       .where(and(eq(viajes.id, viajeId), eq(viajes.estatus, "Por asignar")))
       .returning({ id: viajes.id });
     if (filas.length === 0) throw new ErrorCampo("Este viaje ya fue asignado o borrado");
@@ -295,11 +311,19 @@ export async function pagarViaje(viajeId: number, _: Estado, form: FormData) {
         estatus: viajes.estatus,
         camionId: viajes.camionId,
         piloto: pilotos.nombre,
+        pagoDiario: pilotos.pagoDiario,
       })
       .from(viajes)
       .innerJoin(pilotos, eq(viajes.pilotoId, pilotos.id))
       .where(eq(viajes.id, viajeId));
     if (!v) throw new ErrorCampo("Este viaje no tiene piloto asignado. Actualiza la página.");
+    // Al quincenal se le paga el viaje en su liquidación (con su base).
+    if (!v.pagoDiario) {
+      refresh();
+      throw new ErrorCampo(
+        `${v.piloto} cobra por quincena: este viaje se le paga en su liquidación. Si le diste dinero antes, regístralo como adelanto.`,
+      );
+    }
     if (v.estatus === "Por asignar" || v.estatus === "Cancelado") {
       refresh();
       throw new ErrorCampo(`Un viaje ${v.estatus.toLowerCase()} no se puede pagar.`);
@@ -381,6 +405,7 @@ export async function crearTarifa(_: Estado, form: FormData) {
       producto: texto(form, "producto"),
       monto: numero(form, "monto"),
       pagoChofer: numero(form, "pagoChofer"),
+      pagoDiario: numero(form, "pagoDiario"),
     }),
   );
 }
@@ -400,34 +425,56 @@ export async function actualizarPagoChoferTarifa(id: number, pagoChofer: number)
   refresh();
 }
 
+export async function actualizarPagoDiarioTarifa(id: number, pagoDiario: number) {
+  await exigirSesion();
+  if (!Number.isFinite(pagoDiario) || pagoDiario < 0) return;
+  await db.update(tarifas).set({ pagoDiario }).where(eq(tarifas.id, id));
+  refresh();
+}
+
 export type CamposTarifa = { flete: boolean; pago: boolean };
 export type PreviaTarifa = { n: number; difFlete: number; difPago: number; error?: string };
 
 // Viajes de una tarifa (mismo destino y producto) que se liquidan entre `desde`
 // y `hasta` (por su día de entrega, o el programado si aún no se entregan), sin
-// los cancelados, cuyo flete o pago al chofer es distinto del que
-// tiene hoy la tarifa.
+// los cancelados, cuyo flete o pago al chofer es distinto del que hoy les toca
+// según la tarifa. El pago depende de cómo cobra el piloto del viaje, así que
+// van en dos grupos, cada uno con su precio: con base (o sin piloto aún) y diario.
 async function viajesDistintosDeTarifa(tarifaId: unknown, desde: unknown, hasta: unknown, campos: CamposTarifa) {
   if (!Number.isSafeInteger(tarifaId) || !esFecha(desde) || !esFecha(hasta))
     throw new ErrorCampo("Revisa las fechas.");
   const flete = campos?.flete === true;
   const pago = campos?.pago === true;
   if (!flete && !pago) throw new ErrorCampo("Elige qué monto quieres actualizar.");
-  const [tarifa] = await db.select().from(tarifas).where(eq(tarifas.id, tarifaId as number));
+  const [[tarifa], diarios] = await Promise.all([
+    db.select().from(tarifas).where(eq(tarifas.id, tarifaId as number)),
+    db.select({ id: pilotos.id }).from(pilotos).where(eq(pilotos.pagoDiario, true)),
+  ]);
   if (!tarifa) throw new ErrorCampo("Esa tarifa ya no existe. Actualiza la página.");
   const [a, b] = desde <= hasta ? [desde, hasta] : [hasta, desde];
-  const donde = and(
-    eq(viajes.destino, tarifa.destino),
-    eq(viajes.producto, tarifa.producto),
-    // Mismo día que usa la liquidación: el de entrega o, si no tiene, el programado.
-    between(fechaLiquidacion, a, b),
-    ne(viajes.estatus, "Cancelado"),
-    or(
-      flete ? ne(viajes.tarifaFlete, tarifa.monto) : undefined,
-      pago ? ne(viajes.pagoChofer, tarifa.pagoChofer) : undefined,
+  const ids = diarios.map((p) => p.id);
+  const grupos = [
+    {
+      pagoChofer: tarifa.pagoChofer,
+      dePiloto: ids.length ? or(isNull(viajes.pilotoId), notInArray(viajes.pilotoId, ids)) : undefined,
+    },
+    ...(ids.length ? [{ pagoChofer: tarifa.pagoDiario, dePiloto: inArray(viajes.pilotoId, ids) }] : []),
+  ].map(({ pagoChofer, dePiloto }) => ({
+    pagoChofer,
+    donde: and(
+      eq(viajes.destino, tarifa.destino),
+      eq(viajes.producto, tarifa.producto),
+      // Mismo día que usa la liquidación: el de entrega o, si no tiene, el programado.
+      between(fechaLiquidacion, a, b),
+      ne(viajes.estatus, "Cancelado"),
+      dePiloto,
+      or(
+        flete ? ne(viajes.tarifaFlete, tarifa.monto) : undefined,
+        pago ? ne(viajes.pagoChofer, pagoChofer) : undefined,
+      ),
     ),
-  );
-  return { tarifa, donde, flete, pago };
+  }));
+  return { tarifa, grupos, flete, pago };
 }
 
 // Errores esperados se devuelven como texto; los demás se relanzan.
@@ -445,16 +492,21 @@ export async function previsualizarTarifa(
 ): Promise<PreviaTarifa> {
   try {
     await exigirSesion();
-    const { tarifa, donde, flete, pago } = await viajesDistintosDeTarifa(tarifaId, desde, hasta, campos);
-    const [fila] = await db
-      .select({
-        n: count(),
-        difFlete: sql<number>`coalesce(sum(${tarifa.monto}::numeric - ${viajes.tarifaFlete}), 0)`.mapWith(Number),
-        difPago: sql<number>`coalesce(sum(${tarifa.pagoChofer}::numeric - ${viajes.pagoChofer}), 0)`.mapWith(Number),
-      })
-      .from(viajes)
-      .where(donde);
-    return { n: fila.n, difFlete: flete ? fila.difFlete : 0, difPago: pago ? fila.difPago : 0 };
+    const { tarifa, grupos, flete, pago } = await viajesDistintosDeTarifa(tarifaId, desde, hasta, campos);
+    const filas = await Promise.all(
+      grupos.map(({ pagoChofer, donde }) =>
+        db
+          .select({
+            n: count(),
+            difFlete: sql<number>`coalesce(sum(${tarifa.monto}::numeric - ${viajes.tarifaFlete}), 0)`.mapWith(Number),
+            difPago: sql<number>`coalesce(sum(${pagoChofer}::numeric - ${viajes.pagoChofer}), 0)`.mapWith(Number),
+          })
+          .from(viajes)
+          .where(donde),
+      ),
+    );
+    const suma = (campo: "n" | "difFlete" | "difPago") => filas.reduce((s, [f]) => s + f[campo], 0);
+    return { n: suma("n"), difFlete: flete ? suma("difFlete") : 0, difPago: pago ? suma("difPago") : 0 };
   } catch (e) {
     return { n: 0, difFlete: 0, difPago: 0, error: mensajeError(e) };
   }
@@ -471,16 +523,21 @@ export async function aplicarTarifaAViajes(
   let n = 0;
   try {
     await exigirSesion();
-    const { tarifa, donde, flete, pago } = await viajesDistintosDeTarifa(tarifaId, desde, hasta, campos);
-    const filas = await db
-      .update(viajes)
-      .set({
-        ...(flete && { tarifaFlete: tarifa.monto }),
-        ...(pago && { pagoChofer: tarifa.pagoChofer }),
-      })
-      .where(donde)
-      .returning({ id: viajes.id });
-    n = filas.length;
+    const { tarifa, grupos, flete, pago } = await viajesDistintosDeTarifa(tarifaId, desde, hasta, campos);
+    // Los grupos no se cruzan (cada viaje tiene un solo piloto).
+    const filas = await Promise.all(
+      grupos.map(({ pagoChofer, donde }) =>
+        db
+          .update(viajes)
+          .set({
+            ...(flete && { tarifaFlete: tarifa.monto }),
+            ...(pago && { pagoChofer }),
+          })
+          .where(donde)
+          .returning({ id: viajes.id }),
+      ),
+    );
+    n = filas.reduce((s, f) => s + f.length, 0);
   } catch (e) {
     return { n: 0, error: mensajeError(e) };
   }
@@ -494,28 +551,72 @@ export async function borrarTarifa(id: number) {
   refresh();
 }
 
+// Forma de pago y base del formulario de piloto. Quien cobra diario no usa la
+// base: si el campo viene vacío no se exige (null = no cambiarla).
+function pagoPiloto(form: FormData) {
+  const pagoDiario = opcion(form, "formaPago", ["quincenal", "diario"] as const) === "diario";
+  const base =
+    pagoDiario && !String(form.get("base") ?? "").trim() ? null : numero(form, "base", "Base");
+  return { pagoDiario, base };
+}
+
 export async function crearPiloto(_: Estado, form: FormData) {
-  return ejecutar(() =>
-    db.insert(pilotos).values({
+  return ejecutar(() => {
+    const { pagoDiario, base } = pagoPiloto(form);
+    return db.insert(pilotos).values({
       nombre: texto(form, "nombre"),
       viaticoPorViaje: numero(form, "viaticoPorViaje"),
-      base: numero(form, "base"),
-    }),
+      pagoDiario,
+      base: base ?? 0,
+    });
+  });
+}
+
+// Viajes pendientes de un piloto (programados o en ruta, aún sin pagar) al
+// precio de su tarifa que le toca ahora. Los entregados conservan el suyo.
+async function repreciarPendientes(pilotoId: number, pagoDiario: boolean) {
+  const pendientes = ["Programado", "En ruta"] as const;
+  const lista = await db
+    .select({ id: viajes.id, pagoChofer: tarifas.pagoChofer, pagoDiario: tarifas.pagoDiario })
+    .from(viajes)
+    .innerJoin(tarifas, and(eq(tarifas.destino, viajes.destino), eq(tarifas.producto, viajes.producto)))
+    .leftJoin(gastos, eq(gastos.viajeId, viajes.id))
+    .where(and(eq(viajes.pilotoId, pilotoId), inArray(viajes.estatus, pendientes), isNull(gastos.id)));
+  // Una actualización por precio: suelen ser pocos destinos.
+  const porPrecio = new Map<number, number[]>();
+  for (const v of lista) {
+    const precio = pagoDeTarifa(v, pagoDiario);
+    porPrecio.set(precio, [...(porPrecio.get(precio) ?? []), v.id]);
+  }
+  await Promise.all(
+    [...porPrecio].map(([precio, ids]) =>
+      db
+        .update(viajes)
+        .set({ pagoChofer: precio })
+        .where(and(inArray(viajes.id, ids), eq(viajes.pilotoId, pilotoId), inArray(viajes.estatus, pendientes))),
+    ),
   );
 }
 
 export async function editarPiloto(pilotoId: number, _: Estado, form: FormData) {
   return ejecutar(async () => {
+    const { pagoDiario, base } = pagoPiloto(form);
+    const [antes] = await db
+      .select({ pagoDiario: pilotos.pagoDiario })
+      .from(pilotos)
+      .where(eq(pilotos.id, pilotoId));
     const filas = await db
       .update(pilotos)
       .set({
         nombre: texto(form, "nombre", "Nombre"),
         viaticoPorViaje: numero(form, "viaticoPorViaje", "Viático por viaje"),
-        base: numero(form, "base", "Base"),
+        pagoDiario,
+        ...(base !== null && { base }),
       })
       .where(eq(pilotos.id, pilotoId))
       .returning({ id: pilotos.id });
     if (filas.length === 0) throw new ErrorCampo("Este piloto ya no existe. Actualiza la página.");
+    if (antes && antes.pagoDiario !== pagoDiario) await repreciarPendientes(pilotoId, pagoDiario);
   });
 }
 

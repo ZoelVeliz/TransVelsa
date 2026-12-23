@@ -14,7 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { CamposTarifa, Estado, PreviaTarifa } from "@/lib/acciones";
-import { RESPONSABLES } from "@/lib/constantes";
+import { pagoDeTarifa, RESPONSABLES } from "@/lib/constantes";
 import { formatoFecha, formatoQ } from "@/lib/formato";
 import { confirmar } from "./confirmar";
 import { Icono, type NombreIcono } from "./iconos";
@@ -326,7 +326,75 @@ export function CamposPagoViaje({
   );
 }
 
-type TarifaOpcion = { id: number; destino: string; producto: string; monto: number; pagoChofer: number };
+/**
+ * Forma de pago del piloto y su base. Quien cobra diario no tiene base: el
+ * campo se oculta, pero conserva su valor por si vuelve a quincenal.
+ */
+export function CamposFormaPago({
+  pagoDiario = false,
+  base,
+  anchoBase = "w-full",
+}: {
+  pagoDiario?: boolean;
+  base: number | string;
+  /** Ancho del campo Base (clases de Tailwind). */
+  anchoBase?: string;
+}) {
+  const [diario, setDiario] = useState(pagoDiario);
+  const ref = useRef<HTMLSelectElement>(null);
+  // El formulario de alta se limpia al guardar: vuelve a la forma de pago inicial.
+  useEffect(() => {
+    const form = ref.current?.form;
+    if (!form) return;
+    const alLimpiar = () => setDiario(pagoDiario);
+    form.addEventListener("reset", alLimpiar);
+    return () => form.removeEventListener("reset", alLimpiar);
+  }, [pagoDiario]);
+  return (
+    <>
+      <Campo etiqueta="Forma de pago" ayuda={diario ? "Se le paga cada viaje con el botón Pagar" : undefined}>
+        <select
+          ref={ref}
+          name="formaPago"
+          defaultValue={pagoDiario ? "diario" : "quincenal"}
+          onChange={(e) => setDiario(e.target.value === "diario")}
+          className={claseInput}
+        >
+          <option value="quincenal">Quincenal (base + viajes)</option>
+          <option value="diario">Diario, sin base</option>
+        </select>
+      </Campo>
+      <div className={diario ? "hidden" : "contents"}>
+        <Campo etiqueta="Base">
+          <span className="relative flex">
+            <span aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm font-medium text-suave">
+              Q
+            </span>
+            <input
+              name="base"
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0"
+              required={!diario}
+              defaultValue={base}
+              className={`${claseInput} ${anchoBase} pl-7 tabular-nums`}
+            />
+          </span>
+        </Campo>
+      </div>
+    </>
+  );
+}
+
+type TarifaOpcion = {
+  id: number;
+  destino: string;
+  producto: string;
+  monto: number;
+  pagoChofer: number;
+  pagoDiario: number;
+};
 
 export type ViajeEditable = {
   pedido: string;
@@ -343,13 +411,16 @@ export type ViajeEditable = {
   producto: string;
   tarifaFlete: number;
   pagoChofer: number;
+  /** Si su piloto cobra diario (null: sin piloto). */
+  pagoDiario?: boolean | null;
 };
 
 const iguales = (a: string, b: number) => Number(a) === b;
 
 /**
  * Campos del diálogo "Editar viaje". Al elegir otro destino se copian el flete
- * y el pago al chofer de su tarifa (se pueden cambiar a mano después).
+ * y el pago al chofer de su tarifa (se pueden cambiar a mano después). El pago
+ * es el que le toca al piloto elegido (con base o diario): cambia con él.
  */
 export function CamposViaje({
   viaje: v,
@@ -359,15 +430,15 @@ export function CamposViaje({
 }: {
   viaje: ViajeEditable;
   camiones: { id: number; placa: string }[];
-  pilotos: { id: number; nombre: string }[];
+  pilotos: { id: number; nombre: string; pagoDiario: boolean }[];
   tarifas: TarifaOpcion[];
 }) {
   const coincide = tarifas.find((t) => t.destino === v.destino && t.producto === v.producto);
   const [tarifaId, setTarifaId] = useState(coincide ? String(coincide.id) : "");
+  const [pilotoId, setPilotoId] = useState(v.pilotoId);
   const [flete, setFlete] = useState(String(v.tarifaFlete));
   const [pago, setPago] = useState(String(v.pagoChofer));
   const tarifa = tarifas.find((t) => String(t.id) === tarifaId);
-  const distintos = tarifa && (!iguales(flete, tarifa.monto) || !iguales(pago, tarifa.pagoChofer));
 
   // Camión o piloto que ya no está activo: se conserva como opción.
   const listaCamiones =
@@ -376,9 +447,13 @@ export function CamposViaje({
       : camiones;
   const listaPilotos =
     v.pilotoId && !pilotos.some((p) => p.id === v.pilotoId)
-      ? [...pilotos, { id: v.pilotoId, nombre: `${v.piloto ?? "Piloto"} (inactivo)` }]
+      ? [...pilotos, { id: v.pilotoId, nombre: `${v.piloto ?? "Piloto"} (inactivo)`, pagoDiario: v.pagoDiario === true }]
       : pilotos;
   const asignado = v.estatus !== "Por asignar";
+  // Sin piloto (por asignar) se muestra el pago con base; al asignarlo se fija el suyo.
+  const diario = listaPilotos.find((p) => p.id === pilotoId)?.pagoDiario === true;
+  const pagoTarifa = tarifa && pagoDeTarifa(tarifa, diario);
+  const distintos = tarifa && (!iguales(flete, tarifa.monto) || !iguales(pago, pagoTarifa ?? 0));
 
   return (
     <>
@@ -416,10 +491,24 @@ export function CamposViaje({
             </select>
           </Campo>
           <Campo etiqueta="Piloto">
-            <select name="pilotoId" required defaultValue={v.pilotoId ?? ""} className={claseInput}>
+            <select
+              name="pilotoId"
+              required
+              defaultValue={v.pilotoId ?? ""}
+              onChange={(e) => {
+                const nuevo = Number(e.target.value);
+                setPilotoId(nuevo);
+                const p = listaPilotos.find((x) => x.id === nuevo);
+                if (tarifa && p) setPago(String(pagoDeTarifa(tarifa, p.pagoDiario)));
+              }}
+              className={claseInput}
+            >
               <option value="" disabled>Elige…</option>
               {listaPilotos.map((p) => (
-                <option key={p.id} value={p.id}>{p.nombre}</option>
+                <option key={p.id} value={p.id}>
+                  {p.nombre}
+                  {p.pagoDiario ? " · diario" : ""}
+                </option>
               ))}
             </select>
           </Campo>
@@ -444,7 +533,7 @@ export function CamposViaje({
               const t = tarifas.find((x) => String(x.id) === id);
               if (t) {
                 setFlete(String(t.monto));
-                setPago(String(t.pagoChofer));
+                setPago(String(pagoDeTarifa(t, diario)));
               }
             }}
             className={claseInput}
@@ -465,20 +554,24 @@ export function CamposViaje({
       <Campo etiqueta="Tarifa flete">
         <EntradaQ name="tarifaFlete" value={flete} onChange={(e) => setFlete(e.target.value)} />
       </Campo>
-      <Campo etiqueta="Pago chofer" ayuda="Lo que se le paga al piloto por este viaje">
+      <Campo
+        etiqueta="Pago chofer"
+        ayuda={diario ? "Precio para piloto que cobra diario" : "Precio para piloto con base"}
+      >
         <EntradaQ name="pagoChofer" value={pago} onChange={(e) => setPago(e.target.value)} />
       </Campo>
       {distintos && tarifa && (
         <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-control bg-marca-50/80 px-3 py-2.5 text-xs leading-5 text-marca-oscuro ring-1 ring-marca/15 ring-inset">
           <span>
             Hoy la tarifa es <b className="tabular-nums">{formatoQ(tarifa.monto)}</b> de flete y{" "}
-            <b className="tabular-nums">{formatoQ(tarifa.pagoChofer)}</b> para el chofer.
+            <b className="tabular-nums">{formatoQ(pagoTarifa ?? 0)}</b> para el chofer
+            {diario ? " (cobra diario)" : ""}.
           </span>
           <button
             type="button"
             onClick={() => {
               setFlete(String(tarifa.monto));
-              setPago(String(tarifa.pagoChofer));
+              setPago(String(pagoTarifa ?? 0));
             }}
             className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white px-3 font-semibold text-marca shadow-control ring-1 ring-marca/20 hover:bg-marca-50"
           >
@@ -565,6 +658,7 @@ export function AplicarTarifa({
   producto,
   monto,
   pagoChofer,
+  pagoDiario,
   desde: desdeInicial,
   hasta: hastaInicial,
   previsualizar,
@@ -574,6 +668,7 @@ export function AplicarTarifa({
   producto: string;
   monto: number;
   pagoChofer: number;
+  pagoDiario: number;
   desde: string;
   hasta: string;
   previsualizar: (desde: string, hasta: string, campos: CamposTarifa) => Promise<PreviaTarifa>;
@@ -640,7 +735,8 @@ export function AplicarTarifa({
         descripcion={
           <>
             <b className="font-semibold text-tinta">{destino}</b> · {producto}. Los viajes guardan el monto que tenía
-            la tarifa al crearlos; esto les pone el de hoy.
+            la tarifa al crearlos; esto les pone el de hoy. El pago al chofer va según cómo cobra el piloto de
+            cada viaje.
           </>
         }
       >
@@ -688,8 +784,8 @@ export function AplicarTarifa({
                 <legend className="mb-1.5 text-xs font-medium text-tenue">Qué monto actualizar</legend>
                 {(
                   [
-                    ["pago", "Pago al chofer", pagoChofer],
-                    ["flete", "Tarifa flete", monto],
+                    ["pago", "Pago al chofer", `${formatoQ(pagoChofer)} · diario ${formatoQ(pagoDiario)}`],
+                    ["flete", "Tarifa flete", formatoQ(monto)],
                   ] as const
                 ).map(([clave, texto, valor]) => (
                   <label
@@ -706,7 +802,7 @@ export function AplicarTarifa({
                       className="size-4 accent-marca"
                     />
                     <span className="flex-1 text-sm font-medium text-tinta">{texto}</span>
-                    <span className="text-sm tabular-nums text-tenue">{formatoQ(valor)}</span>
+                    <span className="text-right text-sm tabular-nums text-tenue">{valor}</span>
                   </label>
                 ))}
               </fieldset>

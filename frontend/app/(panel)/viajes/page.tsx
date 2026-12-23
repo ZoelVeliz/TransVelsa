@@ -166,6 +166,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       enRutaEn: viajes.enRutaEn,
       entregadoEn: viajes.entregadoEn,
       viatico: pilotos.viaticoPorViaje,
+      pagoDiario: pilotos.pagoDiario,
       // Pago por día del viaje (pilotos que cobran diario); null = sin pagar.
       pagoMonto: gastos.monto,
       pagoFecha: gastos.fecha,
@@ -206,10 +207,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         <MarcaPago viaje={f} />
       </>
     );
-  // Pagar el viaje al piloto el mismo día: solo si tiene piloto, no está
-  // cancelado y aún no se pagó.
+  // Pagar el viaje al piloto el mismo día: solo a los que cobran diario (a los
+  // quincenales se les paga en su liquidación), si no está cancelado y aún no
+  // se pagó.
   const sePuedePagar = (f: FilaViaje) =>
-    f.pilotoId !== null && f.pagoMonto === null && f.estatus !== "Por asignar" && f.estatus !== "Cancelado";
+    f.pagoDiario === true && f.pagoMonto === null && f.estatus !== "Por asignar" && f.estatus !== "Cancelado";
   // Un viaje entregado en una quincena anterior pudo cobrarse ya en esa
   // liquidación (no se guardan): pagarlo ahora sería doble. Se avisa.
   const inicioQuincena = rangoQuincena(hoy).desde;
@@ -331,7 +333,10 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 <select name="pilotoId" required defaultValue="" className={claseInput}>
                   <option value="" disabled>Elige…</option>
                   {listaPilotos.map((p) => (
-                    <option key={p.id} value={p.id}>{p.nombre}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.nombre}
+                      {p.pagoDiario ? " · diario" : ""}
+                    </option>
                   ))}
                 </select>
               </Campo>
@@ -630,6 +635,7 @@ type FilaViaje = {
   enRutaEn: Date | null;
   entregadoEn: Date | null;
   viatico: number | null;
+  pagoDiario: boolean | null;
   pagoMonto: number | null;
   pagoFecha: string | null;
 };

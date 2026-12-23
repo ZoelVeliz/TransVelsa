@@ -5,6 +5,7 @@ import { Suspense, type ReactNode } from "react";
 import {
   actualizarMontoTarifa,
   actualizarPagoChoferTarifa,
+  actualizarPagoDiarioTarifa,
   aplicarTarifaAViajes,
   borrarGasto,
   borrarMovimiento,
@@ -55,7 +56,7 @@ import {
   Formulario,
   MontoEditable,
 } from "@/components/interactivos";
-import { AplicarTarifa, BotonActivo, BotonEditar } from "@/components/dialogos";
+import { AplicarTarifa, BotonActivo, BotonEditar, CamposFormaPago } from "@/components/dialogos";
 import { Paginacion } from "@/components/paginacion";
 import {
   Avatar,
@@ -240,6 +241,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       producto={t.producto}
       monto={t.monto}
       pagoChofer={t.pagoChofer}
+      pagoDiario={t.pagoDiario}
       desde={desde}
       hasta={hasta}
       previsualizar={previsualizarTarifa.bind(null, t.id)}
@@ -252,7 +254,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         texto="Editar"
         etiqueta={`Editar a ${p.nombre}`}
         titulo={`Editar a ${p.nombre}`}
-        descripcion="El viático y la base se usan al calcular cualquier liquidación, también la de periodos anteriores si la vuelves a consultar."
+        descripcion="El viático, la forma de pago y la base se usan al calcular cualquier liquidación, también la de periodos anteriores si la vuelves a consultar. Si cambias la forma de pago, sus viajes programados o en ruta pasan al precio que le toca."
         accion={editarPiloto.bind(null, p.id)}
       >
         <div className="col-span-2">
@@ -265,11 +267,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             <input name="viaticoPorViaje" type="number" inputMode="decimal" step="0.01" min="0" required defaultValue={p.viaticoPorViaje} className={claseEntradaQ} />
           </EntradaQ>
         </Campo>
-        <Campo etiqueta="Base">
-          <EntradaQ>
-            <input name="base" type="number" inputMode="decimal" step="0.01" min="0" required defaultValue={p.base} className={claseEntradaQ} />
-          </EntradaQ>
-        </Campo>
+        <CamposFormaPago pagoDiario={p.pagoDiario} base={p.base} />
       </BotonEditar>
       <BotonActivo
         activo={p.activo}
@@ -371,14 +369,21 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             Solo cuentan los viajes <b>Entregados</b>, en el periodo del <b>día en que se entregaron</b>;
             cada uno se paga según el tarifario de su destino. Adelantos y préstamos se descuentan
             según su fecha, y los viajes que ya se pagaron por día (botón Pagar en Viajes) se
-            descuentan para no pagarlos dos veces.
+            descuentan para no pagarlos dos veces. Los pilotos que <b>cobran diario</b> no llevan base
+            y solo tienen recibo si hubo viajes o descuentos en el periodo.
           </Nota>
 
           <div className={liquidaciones.length === 1 ? "grid items-start gap-5 lg:grid-cols-2" : "space-y-5"}>
           {liquidaciones.length === 0 ? (
-            <Vacio icono="usuarios" titulo="Sin pilotos activos">
-              Agrega pilotos en la sección Pilotos para calcular su liquidación.
-            </Vacio>
+            pilotosActivos.length > 0 ? (
+              <Vacio icono="usuarios" titulo="Nada que liquidar en este periodo">
+                Los pilotos activos cobran diario y no tienen viajes entregados ni descuentos en estas fechas.
+              </Vacio>
+            ) : (
+              <Vacio icono="usuarios" titulo="Sin pilotos activos">
+                Agrega pilotos en la sección Pilotos para calcular su liquidación.
+              </Vacio>
+            )
           ) : liquidaciones.length === 1 ? (
             <Recibo
               piloto={liquidaciones[0].piloto}
@@ -522,7 +527,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2.5 border-t border-dashed border-borde pt-3">
-                    <div className="min-w-0 space-y-1.5 [&>span]:w-full [&_input]:w-full">
+                    <div className="col-span-2 min-w-0 space-y-1.5 [&>span]:w-full [&_input]:w-full">
                       <Etiqueta>Tarifa flete</Etiqueta>
                       <MontoEditable
                         monto={t.monto}
@@ -531,11 +536,19 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                       />
                     </div>
                     <div className="min-w-0 space-y-1.5 [&>span]:w-full [&_input]:w-full">
-                      <Etiqueta>Pago chofer</Etiqueta>
+                      <Etiqueta>Chofer con base</Etiqueta>
                       <MontoEditable
                         monto={t.pagoChofer}
-                        etiqueta={`Pago chofer a ${t.destino}, ${t.producto}`}
+                        etiqueta={`Pago a chofer con base a ${t.destino}, ${t.producto}`}
                         accion={actualizarPagoChoferTarifa.bind(null, t.id)}
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-1.5 [&>span]:w-full [&_input]:w-full">
+                      <Etiqueta>Chofer diario</Etiqueta>
+                      <MontoEditable
+                        monto={t.pagoDiario}
+                        etiqueta={`Pago a chofer diario a ${t.destino}, ${t.producto}`}
+                        accion={actualizarPagoDiarioTarifa.bind(null, t.id)}
                       />
                     </div>
                   </div>
@@ -549,7 +562,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     <th>Destino</th>
                     <th>Producto</th>
                     <th className="text-right">Tarifa flete</th>
-                    <th className="text-right">Pago chofer</th>
+                    <th className="text-right">Chofer con base</th>
+                    <th className="text-right">Chofer diario</th>
                     <th className="w-24">
                       <span className="sr-only">Acciones</span>
                     </th>
@@ -577,8 +591,15 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                       <td className="text-right">
                         <MontoEditable
                           monto={t.pagoChofer}
-                          etiqueta={`Pago chofer a ${t.destino}, ${t.producto}`}
+                          etiqueta={`Pago a chofer con base a ${t.destino}, ${t.producto}`}
                           accion={actualizarPagoChoferTarifa.bind(null, t.id)}
+                        />
+                      </td>
+                      <td className="text-right">
+                        <MontoEditable
+                          monto={t.pagoDiario}
+                          etiqueta={`Pago a chofer diario a ${t.destino}, ${t.producto}`}
+                          accion={actualizarPagoDiarioTarifa.bind(null, t.id)}
                         />
                       </td>
                       <td className="w-24 text-right whitespace-nowrap">
@@ -627,7 +648,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                   />
                 </EntradaQ>
               </Campo>
-              <Campo etiqueta="Pago chofer">
+              <Campo etiqueta="Chofer con base">
                 <EntradaQ>
                   <input
                     name="pagoChofer"
@@ -641,10 +662,25 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                   />
                 </EntradaQ>
               </Campo>
+              <Campo etiqueta="Chofer diario">
+                <EntradaQ>
+                  <input
+                    name="pagoDiario"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    required
+                    defaultValue="150"
+                    className={claseEntradaQ}
+                  />
+                </EntradaQ>
+              </Campo>
             </Formulario>
           </PanelAlta>
           <Nota tono="ayuda">
-            Cambiar la tarifa o el pago al chofer solo afecta a los viajes nuevos. Para corregir viajes ya
+            Cada viaje toma el pago <b>con base</b> o <b>diario</b> según cómo cobra su piloto, al
+            registrarlo o asignarlo. Cambiar la tarifa solo afecta a los viajes nuevos. Para corregir viajes ya
             registrados usa el botón <Icono nombre="recargar" className="inline size-3.5 align-[-2px]" /> de
             cada tarifa.
           </Nota>
@@ -685,7 +721,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                         </div>
                         <div className="flex items-baseline justify-end gap-1.5">
                           <dt className="text-tenue">Base</dt>
-                          <dd className="font-semibold text-tinta tabular-nums">{formatoQ(p.base)}</dd>
+                          <dd className="font-semibold text-tinta tabular-nums">
+                            {p.pagoDiario ? <SinBase /> : formatoQ(p.base)}
+                          </dd>
                         </div>
                       </dl>
                     </div>
@@ -714,7 +752,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                           </span>
                         </td>
                         <td className="whitespace-nowrap text-right font-medium tabular-nums">{formatoQ(p.viaticoPorViaje)}</td>
-                        <td className="whitespace-nowrap text-right font-medium tabular-nums">{formatoQ(p.base)}</td>
+                        <td className="whitespace-nowrap text-right font-medium tabular-nums">
+                          {p.pagoDiario ? <SinBase /> : formatoQ(p.base)}
+                        </td>
                       </tr>
                       <tr>
                         <td colSpan={3} className="space-y-3 pt-0! pb-3.5!">
@@ -747,19 +787,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     />
                   </EntradaQ>
                 </Campo>
-                <Campo etiqueta="Base">
-                  <EntradaQ>
-                    <input
-                      name="base"
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0"
-                      defaultValue="1500"
-                      className={`${claseInput} w-28 pl-7 tabular-nums max-sm:w-full`}
-                    />
-                  </EntradaQ>
-                </Campo>
+                <CamposFormaPago base="1500" anchoBase="w-28 max-sm:w-full" />
               </Formulario>
             </PanelAlta>
           </div>
@@ -863,6 +891,24 @@ function PlacaGuatemala({ placa }: { placa: string }) {
   );
 }
 
+// Marca en la cabecera oscura del recibo (Inactivo, Cobra diario).
+function ChipRecibo({ children }: { children: ReactNode }) {
+  return (
+    <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tracking-normal text-plata ring-1 ring-white/20">
+      {children}
+    </span>
+  );
+}
+
+// En la lista de pilotos, en lugar de la base de quien cobra diario.
+function SinBase() {
+  return (
+    <span className="font-medium text-tenue" title="Cobra cada viaje con el botón Pagar en Viajes; no lleva base">
+      Cobra diario
+    </span>
+  );
+}
+
 // Línea de recibo: etiqueta, guía punteada y monto.
 function LineaRecibo({
   etiqueta,
@@ -894,7 +940,7 @@ function Recibo({
   rango: string;
   calculo: ReturnType<typeof calcularLiquidacion>;
 }) {
-  const { cantidadViajes, pagoViajes, viaticos, total, adelantos, prestamos, viajesPagados, pagadoPorViaje, liquido } =
+  const { cantidadViajes, pagoViajes, viaticos, base, total, adelantos, prestamos, viajesPagados, pagadoPorViaje, liquido } =
     calculo;
   const descuentos = adelantos + prestamos + pagadoPorViaje;
   const pct = (v: number) => (total > 0 ? Math.min(100, Math.max(0, (v / total) * 100)) : 0);
@@ -917,11 +963,8 @@ function Recibo({
         <div className="min-w-0 flex-1">
           <h3 className="flex items-center gap-2 font-display text-lg leading-tight font-semibold tracking-tight">
             <span className="truncate">{piloto.nombre}</span>
-            {!piloto.activo && (
-              <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tracking-normal text-plata ring-1 ring-white/20">
-                Inactivo
-              </span>
-            )}
+            {!piloto.activo && <ChipRecibo>Inactivo</ChipRecibo>}
+            {piloto.pagoDiario && <ChipRecibo>Cobra diario</ChipRecibo>}
           </h3>
           <p className="mt-0.5 text-xs leading-snug text-plata">
             <span className="tabular-nums">{cantidad(cantidadViajes, "viaje entregado", "viajes entregados")}</span>
@@ -944,8 +987,12 @@ function Recibo({
           >
             <span className="font-medium text-tinta">{formatoQ(viaticos)}</span>
           </LineaRecibo>
-          <LineaRecibo etiqueta="Base">
-            <span className="font-medium text-tinta">{formatoQ(piloto.base)}</span>
+          <LineaRecibo etiqueta="Base" detalle={piloto.pagoDiario ? "Cobra diario: no lleva base" : undefined}>
+            {piloto.pagoDiario ? (
+              <span className="text-tenue">No aplica</span>
+            ) : (
+              <span className="font-medium text-tinta">{formatoQ(base)}</span>
+            )}
           </LineaRecibo>
         </dl>
         <div className="mt-1.5 flex items-baseline justify-between gap-3 border-t border-borde pt-2.5">

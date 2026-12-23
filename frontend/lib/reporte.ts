@@ -224,14 +224,14 @@ export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
     ]);
 
   // Activos, más los inactivos que tuvieron viajes o descuentos en el periodo.
-  const liquidaciones = pilotosConRecibo(listaPilotos, viajesDe, descuentosDe).map((p) => ({
-    piloto: p.activo ? p.nombre : `${p.nombre} (inactivo)`,
-    ...calcularLiquidacion(
-      p,
-      viajesDe(p.id) ?? SIN_VIAJES,
-      descuentosDe(p.id),
-    ),
-  }));
+  // "Cobra diario" explica por qué su base sale en cero.
+  const liquidaciones = pilotosConRecibo(listaPilotos, viajesDe, descuentosDe).map((p) => {
+    const notas = [!p.activo && "inactivo", p.pagoDiario && "cobra diario"].filter(Boolean);
+    return {
+      piloto: notas.length ? `${p.nombre} (${notas.join(", ")})` : p.nombre,
+      ...calcularLiquidacion(p, viajesDe(p.id) ?? SIN_VIAJES, descuentosDe(p.id)),
+    };
+  });
 
   return { viajes: listaViajes, gastos: listaGastos, liquidaciones };
 }

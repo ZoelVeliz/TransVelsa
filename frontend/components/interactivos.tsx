@@ -258,7 +258,7 @@ export function AsignarViaje({
   accion,
 }: {
   camiones: { id: number; placa: string }[];
-  pilotos: { id: number; nombre: string }[];
+  pilotos: { id: number; nombre: string; pagoDiario?: boolean }[];
   accion: (estado: Estado, form: FormData) => Promise<Estado>;
 }) {
   const [estado, enviar, pendiente] = useActionState(async (previo: Estado, form: FormData) => {
@@ -295,7 +295,10 @@ export function AsignarViaje({
       <select name="pilotoId" required defaultValue="" aria-label="Piloto" disabled={pendiente} className={claseSelect}>
         <option value="" disabled>Piloto…</option>
         {pilotos.map((p) => (
-          <option key={p.id} value={p.id}>{p.nombre}</option>
+          <option key={p.id} value={p.id}>
+            {p.nombre}
+            {p.pagoDiario ? " · diario" : ""}
+          </option>
         ))}
       </select>
       <button disabled={pendiente} className={`${claseBotonPrimario} h-9! disabled:cursor-wait`}>

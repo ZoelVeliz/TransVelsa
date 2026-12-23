@@ -24,18 +24,20 @@ export const SIN_VIAJES: DatosViajes = { cantidadViajes: 0, pagoViajes: 0 };
 // destino en el tarifario) + viáticos + base, menos adelantos y préstamos.
 // Los viajes que ya se pagaron por día cuentan en lo devengado y lo que se
 // pagó por ellos se descuenta: así no se pagan dos veces.
+// Los pilotos que cobran diario no tienen base: solo sus viajes y viáticos.
 export function calcularLiquidacion(
-  piloto: Piloto,
+  piloto: Pick<Piloto, "viaticoPorViaje" | "base" | "pagoDiario">,
   { cantidadViajes, pagoViajes, viajesPagados = 0, pagadoPorViaje = 0 }: DatosViajes,
   { adelantos, prestamos }: Descuentos,
 ) {
   const viaticos = cantidadViajes * piloto.viaticoPorViaje;
-  const total = pagoViajes + viaticos + piloto.base;
+  const base = piloto.pagoDiario ? 0 : piloto.base;
+  const total = pagoViajes + viaticos + base;
   return {
     cantidadViajes,
     pagoViajes,
     viaticos,
-    base: piloto.base,
+    base,
     total,
     adelantos,
     prestamos,
@@ -119,14 +121,18 @@ export async function viajesEntregadosPorPiloto(desde: string, hasta: string) {
 }
 
 /**
- * Pilotos que llevan recibo: los activos y, además, los inactivos que tuvieron
- * viajes entregados o adelantos/préstamos en el periodo (si no, su dinero no
- * aparecería en ninguna liquidación).
+ * Pilotos que llevan recibo: los activos que cobran por quincena (por la base)
+ * y, además, cualquiera que tuvo viajes entregados o adelantos/préstamos en el
+ * periodo: inactivos (si no, su dinero no aparecería en ninguna liquidación) y
+ * los que cobran diario (sin movimientos, su recibo saldría todo en cero).
  */
-export function pilotosConRecibo<P extends { id: number; activo: boolean }>(
+export function pilotosConRecibo<P extends { id: number; activo: boolean; pagoDiario: boolean }>(
   lista: P[],
   viajesDe: (id: number) => unknown,
   descuentosDe: (id: number) => Descuentos,
 ) {
-  return lista.filter((p) => p.activo || viajesDe(p.id) !== undefined || descuentosDe(p.id) !== SIN_DESCUENTOS);
+  return lista.filter(
+    (p) =>
+      (p.activo && !p.pagoDiario) || viajesDe(p.id) !== undefined || descuentosDe(p.id) !== SIN_DESCUENTOS,
+  );
 }

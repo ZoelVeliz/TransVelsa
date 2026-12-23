@@ -12,6 +12,15 @@ export const ESTATUS_ASIGNADO = ESTATUS_VIAJE.filter(
   (e): e is Exclude<(typeof ESTATUS_VIAJE)[number], "Por asignar"> => e !== "Por asignar",
 );
 
+/**
+ * Pago al chofer de un viaje según su tarifa: el piloto con base (quincenal)
+ * y el que cobra diario tienen precios distintos por destino.
+ */
+export const pagoDeTarifa = (
+  tarifa: { pagoChofer: number; pagoDiario: number },
+  pagoDiario: boolean,
+) => (pagoDiario ? tarifa.pagoDiario : tarifa.pagoChofer);
+
 export const CATEGORIAS_GASTO = ["Diesel", "Repuestos"] as const;
 
 export const TIPOS_MOVIMIENTO = ["Adelanto", "Prestamo"] as const;

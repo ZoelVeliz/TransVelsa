@@ -50,6 +50,9 @@ export const pilotos = pgTable("pilotos", {
   nombre: text("nombre").notNull().unique(),
   viaticoPorViaje: dinero("viatico_por_viaje").notNull().default(75),
   base: dinero("base").notNull().default(1500),
+  // Cobra cada viaje el mismo día (botón Pagar en Viajes): no lleva base en la
+  // liquidación. La base guardada se conserva por si vuelve a quincenal.
+  pagoDiario: boolean("pago_diario").notNull().default(false),
   activo: boolean("activo").notNull().default(true),
   // Secreto del enlace personal a la app de choferes; null = sin acceso.
   token: text("token").unique(),
@@ -68,8 +71,10 @@ export const tarifas = pgTable(
     destino: text("destino").notNull(),
     producto: text("producto").notNull(),
     monto: dinero("monto").notNull(),
-    // Lo que se le paga al piloto por un viaje a este destino.
+    // Lo que se le paga por un viaje a este destino al piloto con base (quincenal)...
     pagoChofer: dinero("pago_chofer").notNull().default(150),
+    // ...y al que cobra diario. El viaje copia uno u otro según su piloto.
+    pagoDiario: dinero("pago_diario").notNull().default(150),
   },
   (t) => [unique().on(t.destino, t.producto)],
 );
@@ -88,7 +93,8 @@ export const viajes = pgTable("viajes", {
   producto: text("producto").notNull(),
   estatus: estatusViaje("estatus").notNull().default("Programado"),
   // Copia de la tarifa al momento de crear el viaje, para que cambios
-  // posteriores en el tarifario no alteren viajes ya hechos.
+  // posteriores en el tarifario no alteren viajes ya hechos. El pago al chofer
+  // es el de su piloto (con base o diario) y se vuelve a fijar al asignarlo.
   tarifaFlete: dinero("tarifa_flete").notNull(),
   pagoChofer: dinero("pago_chofer").notNull().default(150),
   // Cuándo el chofer marcó el viaje En ruta / Entregado desde su app.
