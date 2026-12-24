@@ -4,12 +4,9 @@ import { randomBytes } from "node:crypto";
 import { and, between, count, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import {
-  CATEGORIAS_GASTO,
   ESTATUS_ASIGNADO,
   pagoDeTarifa,
   RESPONSABLES,
-  TIPOS_MOVIMIENTO,
-  TIPOS_MOVIMIENTO_CAJA,
 } from "./constantes";
 import {
   camiones,
@@ -22,37 +19,15 @@ import {
   viajes,
 } from "./db";
 import { anioSemana, hoyISO, rangoQuincena } from "./formato";
+import { datosCaja, datosGasto, datosMovimiento, datosPago, datosTarifa, ErrorCampo, esFecha, fecha, id, numero, opcion, texto } from "./formularios-registros";
+import {
+  condicionCaja, condicionGasto, condicionMovimiento, condicionPago, condicionTarifa,
+  type CajaOriginal, type GastoOriginal, type MovimientoOriginal, type PagoOriginal, type TarifaOriginal,
+} from "./edicion-registros";
 import { fechaLiquidacion } from "./liquidacion";
 import { exigirAdmin, exigirSesion, SinSesion } from "./sesion";
 
 export type Estado = { error?: string; ok?: boolean };
-
-// `nombre` es como se llama el campo en pantalla (para el mensaje de error).
-function texto(form: FormData, campo: string, nombre = campo) {
-  const valor = String(form.get(campo) ?? "").trim();
-  if (!valor) throw new ErrorCampo(`Falta el campo "${nombre}"`);
-  return valor;
-}
-
-function numero(form: FormData, campo: string, nombre = campo) {
-  const valor = Number(texto(form, campo, nombre));
-  if (!Number.isFinite(valor) || valor < 0)
-    throw new ErrorCampo(`"${nombre}" debe ser un número válido`);
-  return valor;
-}
-
-// Fecha AAAA-MM-DD que exista en el calendario (rechaza 2026-02-30).
-function esFecha(valor: unknown): valor is string {
-  if (typeof valor !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
-  const [a, m, d] = valor.split("-").map(Number);
-  return new Date(Date.UTC(a, m - 1, d)).toISOString().slice(0, 10) === valor;
-}
-
-function fecha(form: FormData, campo: string, nombre = campo) {
-  const valor = texto(form, campo, nombre);
-  if (!esFecha(valor)) throw new ErrorCampo(`"${nombre}" no es una fecha válida`);
-  return valor;
-}
 
 // Entrega programada (opcional): vacía = null; si viene, no antes de la carga.
 function entregaProgramada(form: FormData, carga: string) {
@@ -61,26 +36,6 @@ function entregaProgramada(form: FormData, carga: string) {
   if (valor < carga) throw new ErrorCampo("La entrega programada no puede ser antes de la fecha de carga");
   return valor;
 }
-
-// Id de un select (camión, piloto, tarifa): entero positivo.
-function id(form: FormData, campo: string, nombre = campo) {
-  const valor = Number(texto(form, campo, nombre));
-  if (!Number.isSafeInteger(valor) || valor <= 0) throw new ErrorCampo(`Elige ${nombre} de la lista`);
-  return valor;
-}
-
-function opcion<T extends readonly string[]>(
-  form: FormData,
-  campo: string,
-  opciones: T,
-): T[number] {
-  const valor = texto(form, campo);
-  if (!opciones.includes(valor))
-    throw new ErrorCampo(`"${campo}" no es válido`);
-  return valor;
-}
-
-class ErrorCampo extends Error {}
 
 // Envuelve una mutación para devolver errores al formulario en vez de romper la página.
 async function ejecutar(fn: () => Promise<unknown>): Promise<Estado> {
@@ -93,7 +48,7 @@ async function ejecutar(fn: () => Promise<unknown>): Promise<Estado> {
     if (msg.includes("TV_NOMINA:")) return { error: msg.split("TV_NOMINA:")[1].split("\n")[0].trim() };
     if (msg.includes("duplicate key")) return { error: "Ese registro ya existe" };
     if (msg.includes("foreign key"))
-      return { error: "No se puede borrar: tiene registros asociados" };
+      return { error: "No se pudo guardar: revisa los registros asociados." };
     throw e;
   }
   refresh();
@@ -296,7 +251,7 @@ async function pagoDelViaje(viajeId: number) {
  * Paga un viaje a su piloto el mismo día. Crea el gasto "Pago piloto" del
  * viaje: suma en Gastos (cargado a su camión), resta de la cuenta de quien
  * pagó y se descuenta en la liquidación para no pagarlo dos veces. Un viaje se
- * paga una sola vez (índice único); para corregirlo se borra el pago.
+ * paga una sola vez (índice único); para corregirlo se edita el pago asociado.
  */
 export async function pagarViaje(viajeId: number, pilotoEsperado: number | null, _: Estado, form: FormData) {
   return ejecutar(async () => {
@@ -360,33 +315,37 @@ export async function pagarViaje(viajeId: number, pilotoEsperado: number | null,
 
 // ---- Gastos ----
 
+async function exigirCamionGasto(camionId: number | null, actual: number | null = null) {
+  if (camionId === null) return;
+  const [camion] = await db.select({ activo: camiones.activo }).from(camiones).where(eq(camiones.id, camionId));
+  if (!camion) throw new ErrorCampo("Ese camión ya no existe. Actualiza la página.");
+  if (!camion.activo && camionId !== actual) throw new ErrorCampo("Elige un camión activo.");
+}
+
 export async function crearGasto(_: Estado, form: FormData) {
   return ejecutar(async () => {
-    const fecha = texto(form, "fecha");
-    const calculada = anioSemana(fecha);
-    const semana = form.get("semana") ? numero(form, "semana") : calculada.semana;
-    // Camión opcional: vacío = gasto "General". Si viene, debe ser un camión real.
-    let camionId: number | null = null;
-    if (String(form.get("camionId") ?? "").trim()) {
-      camionId = numero(form, "camionId");
-      if (!Number.isSafeInteger(camionId)) throw new ErrorCampo("Elige un camión de la lista");
-      const [existe] = await db.select({ id: camiones.id }).from(camiones).where(eq(camiones.id, camionId));
-      if (!existe) throw new ErrorCampo("Ese camión ya no existe. Actualiza la página.");
-    }
-    await db.insert(gastos).values({
-      camionId,
-      categoria: opcion(form, "categoria", CATEGORIAS_GASTO),
-      fecha,
-      anio: calculada.anio,
-      semana,
-      descripcion: texto(form, "descripcion"),
-      monto: numero(form, "monto"),
-      pagadoPor: opcion(
-        form,
-        "pagadoPor",
-        RESPONSABLES.map((r) => r.nombre),
-      ),
-    });
+    const datos = datosGasto(form);
+    await exigirCamionGasto(datos.camionId);
+    await db.insert(gastos).values(datos);
+  });
+}
+
+// El pago asociado a un viaje únicamente admite correcciones en fecha, monto
+// y responsable del pago. No se cambia su beneficiario, viaje ni categoría.
+export async function editarPagoViaje(original: PagoOriginal, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const filas = await db.update(gastos).set(datosPago(form)).where(condicionPago(original)).returning({ id: gastos.id });
+    if (!filas.length) throw new ErrorCampo("El pago cambió o ya no existe. Actualiza la página.");
+  });
+}
+
+export async function editarGasto(original: GastoOriginal, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    if (original.categoria === "Pago piloto") throw new ErrorCampo("Usa la edición del pago del viaje.");
+    const datos = datosGasto(form, original);
+    await exigirCamionGasto(datos.camionId, original.camionId);
+    const filas = await db.update(gastos).set(datos).where(condicionGasto(original)).returning({ id: gastos.id });
+    if (!filas.length) throw new ErrorCampo("El gasto cambió o ya no existe. Actualiza la página.");
   });
 }
 
@@ -399,15 +358,20 @@ export async function borrarGasto(id: number) {
 // ---- Tarifario, pilotos y camiones ----
 
 export async function crearTarifa(_: Estado, form: FormData) {
-  return ejecutar(() =>
-    db.insert(tarifas).values({
-      destino: texto(form, "destino"),
-      producto: texto(form, "producto"),
-      monto: numero(form, "monto"),
-      pagoChofer: numero(form, "pagoChofer"),
-      pagoDiario: numero(form, "pagoDiario"),
-    }),
-  );
+  return ejecutar(() => db.insert(tarifas).values(datosTarifa(form)));
+}
+
+export async function editarTarifa(original: TarifaOriginal, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const datos = datosTarifa(form);
+    // Los viajes almacenan sus precios y textos históricos. Si hay viajes
+    // pendientes con esta clave, no se desvincula su tarifario al renombrarla.
+    const renombra = datos.destino !== original.destino || datos.producto !== original.producto;
+    const filas = await db.update(tarifas).set(datos).where(condicionTarifa(original, renombra)).returning({ id: tarifas.id });
+    if (!filas.length) throw new ErrorCampo(renombra
+      ? "No se puede renombrar: hay viajes pendientes con esa tarifa o el registro cambió. Actualiza la página."
+      : "La tarifa cambió o ya no existe. Actualiza la página.");
+  });
 }
 
 export async function actualizarMontoTarifa(id: number, monto: number) {
@@ -676,17 +640,26 @@ export async function cambiarActivoCamion(camionId: number, activo: boolean) {
   refresh();
 }
 
+async function exigirPilotoMovimiento(pilotoId: number, actual?: number) {
+  const [piloto] = await db.select({ activo: pilotos.activo }).from(pilotos).where(eq(pilotos.id, pilotoId));
+  if (!piloto) throw new ErrorCampo("Ese piloto ya no existe. Actualiza la página.");
+  if (!piloto.activo && pilotoId !== actual) throw new ErrorCampo("Elige un piloto activo.");
+}
+
 export async function crearMovimiento(_: Estado, form: FormData) {
   return ejecutar(async () => {
-    const fecha = texto(form, "fecha");
-    await db.insert(movimientosPiloto).values({
-      pilotoId: numero(form, "pilotoId"),
-      tipo: opcion(form, "tipo", TIPOS_MOVIMIENTO),
-      fecha,
-      ...anioSemana(fecha),
-      monto: numero(form, "monto"),
-      descripcion: String(form.get("descripcion") ?? "").trim() || null,
-    });
+    const datos = datosMovimiento(form);
+    await exigirPilotoMovimiento(datos.pilotoId);
+    await db.insert(movimientosPiloto).values(datos);
+  });
+}
+
+export async function editarMovimiento(original: MovimientoOriginal, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const datos = datosMovimiento(form);
+    await exigirPilotoMovimiento(datos.pilotoId, original.pilotoId);
+    const filas = await db.update(movimientosPiloto).set(datos).where(condicionMovimiento(original)).returning({ id: movimientosPiloto.id });
+    if (!filas.length) throw new ErrorCampo("El movimiento cambió o ya no existe. Actualiza la página.");
   });
 }
 
@@ -699,28 +672,13 @@ export async function borrarMovimiento(id: number) {
 // ---- Caja y cuentas ----
 
 export async function crearMovimientoCaja(_: Estado, form: FormData) {
+  return ejecutar(() => db.insert(movimientosCaja).values(datosCaja(form)));
+}
+
+export async function editarMovimientoCaja(original: CajaOriginal, _: Estado, form: FormData) {
   return ejecutar(async () => {
-    const cuentas = RESPONSABLES.map((r) => r.nombre);
-    const cuenta = opcion(form, "cuenta", cuentas);
-    const tipo = opcion(form, "tipo", TIPOS_MOVIMIENTO_CAJA);
-    const monto = numero(form, "monto");
-    if (monto <= 0) throw new ErrorCampo("El monto debe ser mayor que cero");
-    let cuentaDestino: string | null = null;
-    if (tipo === "Transferencia") {
-      if (!form.get("cuentaDestino"))
-        throw new ErrorCampo("Elige a qué cuenta va la transferencia");
-      cuentaDestino = opcion(form, "cuentaDestino", cuentas);
-      if (cuentaDestino === cuenta)
-        throw new ErrorCampo("La transferencia debe ir a otra cuenta");
-    }
-    await db.insert(movimientosCaja).values({
-      fecha: texto(form, "fecha"),
-      cuenta,
-      tipo,
-      monto,
-      cuentaDestino,
-      descripcion: texto(form, "descripcion"),
-    });
+    const filas = await db.update(movimientosCaja).set(datosCaja(form)).where(condicionCaja(original)).returning({ id: movimientosCaja.id });
+    if (!filas.length) throw new ErrorCampo("El movimiento cambió o ya no existe. Actualiza la página.");
   });
 }
 

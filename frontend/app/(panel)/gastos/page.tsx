@@ -9,6 +9,7 @@ import { camiones, db, gastos } from "@/lib/db";
 import { paginacion, param, paramFecha, paramNumero, urlCon, type Params } from "@/lib/filtros";
 import { formatoFecha, formatoQ, hoyISO, cantidad } from "@/lib/formato";
 import { BotonBorrar, Formulario } from "@/components/interactivos";
+import { EditarGasto } from "@/components/editar-registros";
 import { Paginacion } from "@/components/paginacion";
 import {
   BarraHerramientas,
@@ -470,6 +471,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             categoria={t.categoria}
             titulo={t.titulo}
             filas={t.filas}
+            listaCamiones={listaCamiones}
             total={t.total}
             n={t.n}
             participacion={porcentaje(t.total, total)}
@@ -607,6 +609,7 @@ function TablaGastos({
   categoria,
   titulo,
   filas,
+  listaCamiones,
   total,
   n,
   participacion,
@@ -616,6 +619,7 @@ function TablaGastos({
   categoria: Gasto["categoria"];
   titulo: string;
   filas: Gasto[];
+  listaCamiones: (typeof camiones.$inferSelect)[];
   total: number;
   n: number;
   participacion: number;
@@ -697,7 +701,8 @@ function TablaGastos({
                     Pagó <ChipResponsable nombre={g.pagadoPor} />
                     <ChipCamion placa={g.placa} />
                   </span>
-                  <span className="-my-1.5 -mr-1.5">
+                  <span className="-my-1.5 -mr-1.5 flex shrink-0">
+                    <EditarGasto gasto={g} camiones={listaCamiones} />
                     <BotonBorrar accion={borrarGasto.bind(null, g.id)} pregunta={preguntaBorrar(g)} detalles={detallesGasto(g)} />
                   </span>
                 </div>
@@ -716,7 +721,7 @@ function TablaGastos({
                 <col className="lg:w-28" />
                 <col className="lg:w-28" />
                 <col className="lg:w-32" />
-                <col className="w-14" />
+                <col className="w-24" />
               </colgroup>
               <thead className={claseThead}>
                 <tr>
@@ -725,7 +730,7 @@ function TablaGastos({
                   <th>Camión</th>
                   <th>Pagó</th>
                   <th className="text-right">Costo</th>
-                  <th className="w-12">
+                  <th className="w-24">
                     <span className="sr-only">Acciones</span>
                   </th>
                 </tr>
@@ -749,7 +754,8 @@ function TablaGastos({
                     <td className="whitespace-nowrap text-right font-semibold text-tinta tabular-nums">
                       {formatoQ(g.monto)}
                     </td>
-                    <td className="text-right">
+                    <td className="text-right whitespace-nowrap">
+                      <EditarGasto gasto={g} camiones={listaCamiones} />
                       <BotonBorrar accion={borrarGasto.bind(null, g.id)} pregunta={preguntaBorrar(g)} detalles={detallesGasto(g)} />
                     </td>
                   </tr>

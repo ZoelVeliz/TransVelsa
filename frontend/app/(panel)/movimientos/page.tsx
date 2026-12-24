@@ -14,6 +14,7 @@ import {
 import { paginacion, param, paramFecha, urlCon, type Params } from "@/lib/filtros";
 import { formatoFecha, formatoQ, hoyISO } from "@/lib/formato";
 import { BotonBorrar, Formulario } from "@/components/interactivos";
+import { EditarCaja } from "@/components/editar-registros";
 import { Paginacion } from "@/components/paginacion";
 import {
   BarraHerramientas,
@@ -408,7 +409,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     <th className="text-right">Entrada</th>
                     <th className="text-right">Salida</th>
                     <th className="text-right">Saldo</th>
-                    <th className="w-10">
+                    <th className="w-24">
                       <span className="sr-only">Acciones</span>
                     </th>
                   </tr>
@@ -433,7 +434,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                       <td className="bg-fondo/50 text-right font-semibold text-tinta">
                         <Saldo valor={a.saldo} />
                       </td>
-                      <td className="w-10 text-right">
+                      <td className="w-24 text-right">
                         <AccionAsiento asiento={a} />
                       </td>
                     </tr>
@@ -556,7 +557,12 @@ function TarjetaCuenta({
 
 function AccionAsiento({ asiento }: { asiento: Asiento }) {
   if (asiento.movimientoId !== null)
-    return <BotonBorrar accion={borrarMovimientoCaja.bind(null, asiento.movimientoId)} />;
+    return (
+      <span className="inline-flex whitespace-nowrap">
+        <EditarCaja asiento={asiento} />
+        <BotonBorrar accion={borrarMovimientoCaja.bind(null, asiento.movimientoId)} />
+      </span>
+    );
   return (
     <Link href="/gastos" title="Los gastos se editan en Diésel y gastos" className={claseEnlaceGasto}>
       <Icono nombre="bomba" className="size-4" />

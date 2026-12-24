@@ -53,6 +53,7 @@ import {
   MontoEditable,
 } from "@/components/interactivos";
 import { AplicarTarifa, BotonActivo, BotonEditar, CamposFormaPago } from "@/components/dialogos";
+import { EditarAdelanto, EditarPago, EditarTarifa } from "@/components/editar-registros";
 import { Paginacion } from "@/components/paginacion";
 import {
   Avatar,
@@ -532,6 +533,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     </div>
                     <span className="-mt-1 -mr-1 flex shrink-0">
                       {aplicarTarifa(t)}
+                      <EditarTarifa tarifa={t} />
                       <BotonBorrar
                         accion={borrarTarifa.bind(null, t.id)}
                         pregunta={`¿Borrar la tarifa a ${t.destino} (${t.producto})?`}
@@ -576,7 +578,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                     <th className="text-right">Tarifa flete</th>
                     <th className="text-right">Chofer con base</th>
                     <th className="text-right">Chofer diario</th>
-                    <th className="w-24">
+                    <th className="w-32">
                       <span className="sr-only">Acciones</span>
                     </th>
                   </tr>
@@ -614,8 +616,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                           accion={actualizarPagoDiarioTarifa.bind(null, t.id)}
                         />
                       </td>
-                      <td className="w-24 text-right whitespace-nowrap">
+                      <td className="w-32 text-right whitespace-nowrap">
                         {aplicarTarifa(t)}
+                        <EditarTarifa tarifa={t} />
                         <BotonBorrar
                           accion={borrarTarifa.bind(null, t.id)}
                           pregunta={`¿Borrar la tarifa a ${t.destino} (${t.producto})?`}
@@ -1175,6 +1178,7 @@ function ListaMovimientos({
                   </p>
                 </div>
                 <Monto valor={m.monto} tipo="salida" className="shrink-0 text-sm" />
+                <EditarAdelanto movimiento={m} pilotos={lista} />
                 <BotonBorrar
                   accion={borrarMovimiento.bind(null, m.id)}
                   pregunta={`¿Borrar este ${adelanto ? "adelanto" : "préstamo"} de ${piloto}?`}
@@ -1258,6 +1262,7 @@ function ListaPagosViaje({
                   </p>
                 </div>
                 <Monto valor={p.monto} tipo="salida" className="shrink-0 text-sm" />
+                <EditarPago pago={p} titulo={`Pedido #${p.pedido}`} />
                 <BotonBorrar
                   accion={borrarGasto.bind(null, p.id)}
                   pregunta={`¿Borrar el pago del pedido ${p.pedido} a ${piloto}?`}

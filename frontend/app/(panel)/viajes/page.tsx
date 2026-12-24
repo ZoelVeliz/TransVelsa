@@ -15,6 +15,7 @@ import { camiones, db, gastos, pilotos, tarifas, viajes } from "@/lib/db";
 import { paginacion, param, paramFecha, paramNumero, type Params } from "@/lib/filtros";
 import { anioSemana, formatoFecha, formatoQ, horaFecha, hoyISO, rangoQuincena, rangoSemana, cantidad } from "@/lib/formato";
 import { BotonEditar, CamposPagoViaje, CamposViaje } from "@/components/dialogos";
+import { EditarPago } from "@/components/editar-registros";
 import { BORDE_ESTATUS } from "@/components/estatus";
 import { Paginacion } from "@/components/paginacion";
 import {
@@ -168,6 +169,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       viatico: pilotos.viaticoPorViaje,
       pagoDiario: pilotos.pagoDiario,
       // Pago por día del viaje (pilotos que cobran diario); null = sin pagar.
+      pagoId: gastos.id,
+      pagoPagadoPor: gastos.pagadoPor,
       pagoMonto: gastos.monto,
       pagoFecha: gastos.fecha,
       cerrado: sql<boolean>`(${viajes.estatus} = 'Entregado' AND tv_periodo_cerrado(coalesce(${viajes.fechaEntrega}, ${viajes.fecha})))`,
@@ -238,6 +241,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         >
           <CamposPagoViaje hoy={hoy} pagoChofer={f.pagoChofer} viatico={f.viatico ?? 0} aviso={avisoPago(f)} />
         </BotonEditar>
+      )}
+      {f.pagoId !== null && f.pagoMonto !== null && f.pagoFecha !== null && f.pagoPagadoPor !== null && (
+        <EditarPago desdeViajes pago={{ id: f.pagoId, monto: f.pagoMonto, fecha: f.pagoFecha, pagadoPor: f.pagoPagadoPor }} titulo={`Pedido #${f.pedido}`} />
       )}
       <BotonEditar
         etiqueta={`Editar el pedido ${f.pedido}`}
@@ -639,6 +645,8 @@ type FilaViaje = {
   entregadoEn: Date | null;
   viatico: number | null;
   pagoDiario: boolean | null;
+  pagoId: number | null;
+  pagoPagadoPor: string | null;
   pagoMonto: number | null;
   pagoFecha: string | null;
   cerrado: boolean;

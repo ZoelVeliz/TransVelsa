@@ -18,7 +18,8 @@
     "db:pago-diario": "tsx --env-file=.env scripts/migrar-pago-diario.ts",
     "usuario:admin": "tsx --env-file=.env scripts/crear-admin.ts",
     "db:liquidaciones": "tsx --env-file=.env scripts/migrar-liquidaciones.ts",
-    "test:liquidaciones": "node --import tsx --test tests/liquidaciones.test.ts"
+    "test:liquidaciones": "node --import tsx --test tests/liquidaciones.test.ts",
+    "test:registros": "node --import tsx --test tests/edicion-registros.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",
