@@ -21,9 +21,9 @@ import {
   tarifas,
   viajes,
 } from "./db";
-import { anioSemana, hoyISO } from "./formato";
+import { anioSemana, hoyISO, rangoQuincena } from "./formato";
 import { fechaLiquidacion } from "./liquidacion";
-import { exigirSesion, SinSesion } from "./sesion";
+import { exigirAdmin, exigirSesion, SinSesion } from "./sesion";
 
 export type Estado = { error?: string; ok?: boolean };
 
@@ -90,6 +90,7 @@ async function ejecutar(fn: () => Promise<unknown>): Promise<Estado> {
   } catch (e) {
     if (e instanceof ErrorCampo || e instanceof SinSesion) return { error: e.message };
     const msg = String((e as { cause?: { message?: string } }).cause?.message ?? e);
+    if (msg.includes("TV_NOMINA:")) return { error: msg.split("TV_NOMINA:")[1].split("\n")[0].trim() };
     if (msg.includes("duplicate key")) return { error: "Ese registro ya existe" };
     if (msg.includes("foreign key"))
       return { error: "No se puede borrar: tiene registros asociados" };
@@ -219,10 +220,6 @@ export async function editarViaje(viajeId: number, _: Estado, form: FormData) {
       refresh();
       throw new ErrorCampo("El viaje cambió de estatus mientras lo editabas. Ciérralo y vuelve a abrirlo.");
     }
-    // Si cambió el camión, su pago por día (si lo tiene) se carga al nuevo.
-    if (cambios.camionId !== undefined && cambios.camionId !== actual.camionId) {
-      await db.update(gastos).set({ camionId: cambios.camionId }).where(eq(gastos.viajeId, viajeId));
-    }
   });
 }
 
@@ -301,7 +298,7 @@ async function pagoDelViaje(viajeId: number) {
  * pagó y se descuenta en la liquidación para no pagarlo dos veces. Un viaje se
  * paga una sola vez (índice único); para corregirlo se borra el pago.
  */
-export async function pagarViaje(viajeId: number, _: Estado, form: FormData) {
+export async function pagarViaje(viajeId: number, pilotoEsperado: number | null, _: Estado, form: FormData) {
   return ejecutar(async () => {
     if (!Number.isSafeInteger(viajeId)) throw new ErrorCampo("Este viaje ya no existe. Actualiza la página.");
     const [v] = await db
@@ -311,12 +308,14 @@ export async function pagarViaje(viajeId: number, _: Estado, form: FormData) {
         estatus: viajes.estatus,
         camionId: viajes.camionId,
         piloto: pilotos.nombre,
+        pilotoId: pilotos.id,
         pagoDiario: pilotos.pagoDiario,
       })
       .from(viajes)
       .innerJoin(pilotos, eq(viajes.pilotoId, pilotos.id))
       .where(eq(viajes.id, viajeId));
     if (!v) throw new ErrorCampo("Este viaje no tiene piloto asignado. Actualiza la página.");
+    if (v.pilotoId !== pilotoEsperado) throw new ErrorCampo("El piloto cambió. Actualiza la página antes de pagar.");
     // Al quincenal se le paga el viaje en su liquidación (con su base).
     if (!v.pagoDiario) {
       refresh();
@@ -346,6 +345,7 @@ export async function pagarViaje(viajeId: number, _: Estado, form: FormData) {
         pagadoPor,
         camionId: v.camionId,
         viajeId,
+        pilotoPagoId: v.pilotoId,
       });
     } catch (e) {
       const msg = String((e as { cause?: { message?: string } }).cause?.message ?? e);
@@ -466,6 +466,7 @@ async function viajesDistintosDeTarifa(tarifaId: unknown, desde: unknown, hasta:
       eq(viajes.producto, tarifa.producto),
       // Mismo día que usa la liquidación: el de entrega o, si no tiene, el programado.
       between(fechaLiquidacion, a, b),
+      sql`NOT (${viajes.estatus} = 'Entregado' AND tv_periodo_cerrado(${fechaLiquidacion}))`,
       ne(viajes.estatus, "Cancelado"),
       dePiloto,
       or(
@@ -480,6 +481,8 @@ async function viajesDistintosDeTarifa(tarifaId: unknown, desde: unknown, hasta:
 // Errores esperados se devuelven como texto; los demás se relanzan.
 function mensajeError(e: unknown) {
   if (e instanceof ErrorCampo || e instanceof SinSesion) return e.message;
+  const msg = String((e as { cause?: { message?: string } }).cause?.message ?? e);
+  if (msg.includes("TV_NOMINA:")) return msg.split("TV_NOMINA:")[1].split("\n")[0].trim();
   throw e;
 }
 
@@ -725,4 +728,19 @@ export async function borrarMovimientoCaja(id: number) {
   await exigirSesion();
   await db.delete(movimientosCaja).where(eq(movimientosCaja.id, id));
   refresh();
+}
+
+/** El administrador confirma un cierre real; jamás se crean cierres al migrar. */
+export async function cerrarQuincena(desde: string, hasta: string, huella: string, _: Estado, form: FormData) {
+  return ejecutar(async () => {
+    const usuario = await exigirAdmin();
+    if (!esFecha(desde) || !esFecha(hasta)) throw new ErrorCampo("Periodo inválido.");
+    const q = rangoQuincena(desde);
+    if (q.desde !== desde || q.hasta !== hasta || hasta > hoyISO())
+      throw new ErrorCampo("Solo se puede cerrar una quincena completa que ya haya terminado.");
+    if (typeof huella !== "string" || !/^[a-f0-9]{32}$/.test(huella)) throw new ErrorCampo("Actualiza la liquidación.");
+    if (form.get("confirmarCierre") !== "on")
+      throw new ErrorCampo("Confirma que verificaste los pagos de esta quincena.");
+    await db.execute(sql`SELECT tv_cerrar_quincena(${desde}::date,${hasta}::date,${usuario.id},${huella})`);
+  });
 }

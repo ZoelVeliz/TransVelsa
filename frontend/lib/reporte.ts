@@ -7,14 +7,7 @@ import {
   viajes,
 } from "./db";
 import { anioSemana, fechasDeSemanas, hoyISO } from "./formato";
-import {
-  calcularLiquidacion,
-  descuentosPorPiloto,
-  movimientosEnSemanas,
-  pilotosConRecibo,
-  SIN_VIAJES,
-  viajesEntregadosPorPiloto,
-} from "./liquidacion";
+import { obtenerLiquidaciones } from "./liquidacion";
 import { paramNumero, type Params } from "./filtros";
 
 export type Periodo = { anio: number; desde: number; hasta: number };
@@ -188,7 +181,7 @@ export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
   // La liquidación paga cada viaje por su día de entrega: las semanas pedidas
   // se pasan a fechas (lunes de la primera a domingo de la última).
   const fechas = fechasDeSemanas(anio, desde, hasta);
-  const [listaViajes, listaGastos, listaPilotos, viajesDe, descuentosDe] =
+  const [listaViajes, listaGastos, { liquidaciones: calculadas, segmentos }] =
     await Promise.all([
       db
         .select({
@@ -217,21 +210,18 @@ export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
         .leftJoin(camiones, eq(gastos.camionId, camiones.id))
         .where(and(eq(gastos.anio, anio), between(gastos.semana, desde, hasta)))
         .orderBy(asc(gastos.categoria), asc(gastos.fecha), asc(gastos.id)),
-      db.select().from(pilotos).orderBy(asc(pilotos.nombre)),
-      viajesEntregadosPorPiloto(fechas.desde, fechas.hasta),
-      // Ya sumados por piloto y tipo en la base.
-      descuentosPorPiloto(movimientosEnSemanas(anio, desde, hasta)),
+      obtenerLiquidaciones(fechas.desde, fechas.hasta),
     ]);
 
   // Activos, más los inactivos que tuvieron viajes o descuentos en el periodo.
   // "Cobra diario" explica por qué su base sale en cero.
-  const liquidaciones = pilotosConRecibo(listaPilotos, viajesDe, descuentosDe).map((p) => {
+  const liquidaciones = calculadas.map(({ piloto: p, calculo }) => {
     const notas = [!p.activo && "inactivo", p.pagoDiario && "cobra diario"].filter(Boolean);
     return {
       piloto: notas.length ? `${p.nombre} (${notas.join(", ")})` : p.nombre,
-      ...calcularLiquidacion(p, viajesDe(p.id) ?? SIN_VIAJES, descuentosDe(p.id)),
+      ...calculo,
     };
   });
 
-  return { viajes: listaViajes, gastos: listaGastos, liquidaciones };
+  return { viajes: listaViajes, gastos: listaGastos, liquidaciones, segmentos };
 }

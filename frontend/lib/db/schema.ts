@@ -1,7 +1,10 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
   integer,
+  jsonb,
+  check,
   numeric,
   pgEnum,
   pgTable,
@@ -126,6 +129,7 @@ export const gastos = pgTable(
     // Solo en "Pago piloto": el viaje que se pagó (uno por viaje). La
     // liquidación descuenta este pago para no pagar el viaje dos veces.
     viajeId: integer("viaje_id").references(() => viajes.id),
+    pilotoPagoId: integer("piloto_pago_id").references(() => pilotos.id),
     creadoEn: timestamp("creado_en").notNull().defaultNow(),
   },
   (t) => [
@@ -196,3 +200,16 @@ export const sesiones = pgTable(
   },
   (t) => [index("sesiones_usuario_id_idx").on(t.usuarioId)],
 );
+
+// Cierre explícito e inmutable de una quincena. El detalle incluye los
+// parámetros históricos y el cálculo de cada piloto.
+export const cierresLiquidacion = pgTable("cierres_liquidacion", {
+  desde: date("desde").primaryKey(),
+  hasta: date("hasta").notNull(),
+  cerradoPor: integer("cerrado_por").notNull().references(() => usuarios.id),
+  cerradoEn: timestamp("cerrado_en", { withTimezone: true }).notNull().defaultNow(),
+  detalle: jsonb("detalle").notNull(),
+}, (t) => [
+  check("cierre_quincena", sql`(extract(day from ${t.desde}) = 1 AND ${t.hasta} = ${t.desde} + 14)
+    OR (extract(day from ${t.desde}) = 16 AND ${t.hasta} = (date_trunc('month', ${t.desde}::timestamp) + interval '1 month - 1 day')::date)`),
+]);

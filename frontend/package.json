@@ -16,7 +16,9 @@
     "db:entrega-programada": "tsx --env-file=.env scripts/migrar-entrega-programada.ts",
     "db:pago-viaje": "tsx --env-file=.env scripts/migrar-pago-viaje.ts",
     "db:pago-diario": "tsx --env-file=.env scripts/migrar-pago-diario.ts",
-    "usuario:admin": "tsx --env-file=.env scripts/crear-admin.ts"
+    "usuario:admin": "tsx --env-file=.env scripts/crear-admin.ts",
+    "db:liquidaciones": "tsx --env-file=.env scripts/migrar-liquidaciones.ts",
+    "test:liquidaciones": "node --import tsx --test tests/liquidaciones.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",
@@ -27,6 +29,7 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",

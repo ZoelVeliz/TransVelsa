@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, lte, sum, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lte, sum, sql, type SQL } from "drizzle-orm";
 import Link from "next/link";
 import { io } from "next/cache";
 import { Suspense, type ReactNode } from "react";
@@ -170,6 +170,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       // Pago por día del viaje (pilotos que cobran diario); null = sin pagar.
       pagoMonto: gastos.monto,
       pagoFecha: gastos.fecha,
+      cerrado: sql<boolean>`(${viajes.estatus} = 'Entregado' AND tv_periodo_cerrado(coalesce(${viajes.fechaEntrega}, ${viajes.fecha})))`,
     })
     .from(viajes)
     .leftJoin(camiones, eq(viajes.camionId, camiones.id))
@@ -198,7 +199,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const distribucion = ESTATUS_VIAJE.map((e) => ({ estatus: e, n: contar(e) }));
   // Un viaje por asignar se asigna; los demás cambian de estatus.
   const controlEstatus = (f: FilaViaje) =>
-    f.estatus === "Por asignar" ? (
+    f.cerrado ? (
+      <div><span className="text-xs font-semibold">Entregado · quincena cerrada</span><MarcaPago viaje={f} /></div>
+    ) : f.estatus === "Por asignar" ? (
       <AsignarViaje camiones={listaCamiones} pilotos={listaPilotos} accion={asignarViaje.bind(null, f.id)} />
     ) : (
       <>
@@ -222,7 +225,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     return `Este viaje se entregó en la quincena del ${formatoFecha(q.desde)} al ${formatoFecha(q.hasta)}. Si esa quincena ya se le pagó al piloto, este pago sería doble.`;
   };
   // Editar y borrar: en la última columna de la tabla y al pie de cada tarjeta.
-  const acciones = (f: FilaViaje) => (
+  const acciones = (f: FilaViaje) => f.cerrado ? <span className="text-xs text-tenue">Cerrado</span> : (
     <span className="inline-flex items-center gap-0.5">
       {sePuedePagar(f) && (
         <BotonEditar
@@ -230,7 +233,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           etiqueta={`Pagar el pedido ${f.pedido} a ${f.piloto}`}
           titulo={`Pagar viaje #${f.pedido}`}
           descripcion={`A ${f.piloto} · ${f.destino}`}
-          accion={pagarViaje.bind(null, f.id)}
+          accion={pagarViaje.bind(null, f.id, f.pilotoId)}
           textoBoton="Registrar pago"
         >
           <CamposPagoViaje hoy={hoy} pagoChofer={f.pagoChofer} viatico={f.viatico ?? 0} aviso={avisoPago(f)} />
@@ -638,6 +641,7 @@ type FilaViaje = {
   pagoDiario: boolean | null;
   pagoMonto: number | null;
   pagoFecha: string | null;
+  cerrado: boolean;
 };
 
 // Viaje ya pagado al piloto por día: cuánto y cuándo.

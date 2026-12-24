@@ -37,7 +37,7 @@ async function cambiarEstatus(
     const marca =
       hacia === "En ruta"
         ? { enRutaEn: ahora }
-        : { entregadoEn: ahora, fechaEntrega: sql<string>`(now() at time zone 'America/Guatemala')::date` };
+        : { entregadoEn: ahora, fechaEntrega: sql<string>`coalesce(${viajes.fechaEntrega}, (now() at time zone 'America/Guatemala')::date)` };
     const filas = await db
       .update(viajes)
       .set({ estatus: hacia, ...marca })
@@ -54,6 +54,8 @@ async function cambiarEstatus(
       return { ok: false, error: YA_CAMBIO };
     }
   } catch (e) {
+    const msg = String((e as { cause?: { message?: string } }).cause?.message ?? e);
+    if (msg.includes("TV_NOMINA:")) return { ok: false, error: msg.split("TV_NOMINA:")[1].split("\n")[0].trim() };
     console.error("No se pudo cambiar el estatus del viaje", e);
     return { ok: false, error: "No se pudo guardar. Intenta de nuevo en un momento." };
   }

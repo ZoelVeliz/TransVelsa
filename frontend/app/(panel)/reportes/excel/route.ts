@@ -277,7 +277,7 @@ export async function GET(request: NextRequest) {
   const hojaPilotos = libro.addWorksheet("Pilotos", {
     views: [{ state: "frozen", ySplit: 3 }],
   });
-  titulo(hojaPilotos, "LIQUIDACIÓN DE PILOTOS", `${rango} · solo viajes entregados`, 10);
+  titulo(hojaPilotos, "LIQUIDACIÓN DE PILOTOS", `${rango} · base por quincena completa · ${detalle.segmentos.every(s => s.cerrado) ? "cerrado" : "provisional"}`, 10);
   tabla(
     hojaPilotos,
     3,

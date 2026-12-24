@@ -12,6 +12,7 @@ import {
   borrarTarifa,
   cambiarActivoCamion,
   cambiarActivoPiloto,
+  cerrarQuincena,
   crearCamion,
   crearMovimiento,
   crearPiloto,
@@ -33,14 +34,9 @@ import {
   viajes,
 } from "@/lib/db";
 import { paginacion, paramFecha, type Params } from "@/lib/filtros";
-import {
-  calcularLiquidacion,
-  descuentosPorPiloto,
-  movimientosEntreFechas,
-  pilotosConRecibo,
-  SIN_VIAJES,
-  viajesEntregadosPorPiloto,
-} from "@/lib/liquidacion";
+import { movimientosEntreFechas, obtenerLiquidaciones } from "@/lib/liquidacion";
+import type { Liquidacion, PilotoRecibo } from "@/lib/liquidaciones-calculo";
+import { usuarioActual } from "@/lib/sesion";
 import {
   cantidad,
   formatoFecha,
@@ -145,15 +141,13 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const enPeriodo = movimientosEntreFechas(desde, hasta);
   // Pagos por viaje (gasto "Pago piloto" de un viaje) hechos en el periodo.
   const pagosEnPeriodo = and(isNotNull(gastos.viajeId), between(gastos.fecha, desde, hasta));
-  const [listaPilotos, listaCamiones, [{ nTarifas }], viajesDe, descuentosDe, [resumenMovs], [resumenPagos]] =
+  const [listaPilotos, listaCamiones, [{ nTarifas }], { liquidaciones, segmentos }, usuario, [resumenMovs], [resumenPagos]] =
     await Promise.all([
       db.select().from(pilotos).orderBy(asc(pilotos.nombre)),
       db.select().from(camiones).orderBy(asc(camiones.placa)),
       db.select({ nTarifas: count() }).from(tarifas),
-      // Viajes entregados en el periodo (por su día de entrega), ya sumados.
-      viajesEntregadosPorPiloto(desde, hasta),
-      // Liquidación: adelantos y préstamos ya sumados por piloto en la base.
-      descuentosPorPiloto(enPeriodo),
+      obtenerLiquidaciones(desde, hasta),
+      usuarioActual(),
       db
         .select({ n: count(), monto: sum(movimientosPiloto.monto).mapWith(Number) })
         .from(movimientosPiloto)
@@ -221,11 +215,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     />
   );
 
-  // Activos, más los inactivos que tuvieron viajes o descuentos en el periodo.
-  const liquidaciones = pilotosConRecibo(listaPilotos, viajesDe, descuentosDe).map((p) => {
-    const datosViajes = viajesDe(p.id) ?? SIN_VIAJES;
-    return { piloto: p, calculo: calcularLiquidacion(p, datosViajes, descuentosDe(p.id)) };
-  });
+  const periodoCompleto = rangoQuincena(desde);
+  const unaQuincena = periodoCompleto.desde === desde && periodoCompleto.hasta === hasta;
+  const cerrado = segmentos.length > 0 && segmentos.every((s) => s.cerrado);
   const pilotosActivos = listaPilotos.filter((p) => p.activo);
   const totalLiquido = liquidaciones.reduce((s, l) => s + l.calculo.liquido, 0);
   const totalViajes = liquidaciones.reduce((s, l) => s + l.calculo.cantidadViajes, 0);
@@ -254,7 +246,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         texto="Editar"
         etiqueta={`Editar a ${p.nombre}`}
         titulo={`Editar a ${p.nombre}`}
-        descripcion="El viático, la forma de pago y la base se usan al calcular cualquier liquidación, también la de periodos anteriores si la vuelves a consultar. Si cambias la forma de pago, sus viajes programados o en ruta pasan al precio que le toca."
+        descripcion="El viático, la forma de pago y la base se usan en liquidaciones abiertas. Los cierres anteriores conservan sus valores. Si cambias la forma de pago, sus viajes programados o en ruta pasan al precio que le toca."
         accion={editarPiloto.bind(null, p.id)}
       >
         <div className="col-span-2">
@@ -330,6 +322,26 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             })}
           </nav>
 
+          <Nota>
+            {cerrado ? "Periodo cerrado: los cálculos guardados no pueden cambiar." : "Cálculo provisional: las quincenas abiertas aún pueden cambiar."}
+            {" "}La base se suma por cada quincena completa; los rangos parciales no incluyen base.
+          </Nota>
+          {usuario?.esAdmin && unaQuincena && segmentos.length === 1 && !cerrado && hasta <= hoy && (
+            <BotonEditar
+              etiqueta="Cerrar quincena"
+              texto="Cerrar quincena"
+              icono="check"
+              titulo="Confirmar cierre de liquidación"
+              descripcion="Confirma únicamente si ya verificaste y liquidaste a los pilotos. Se guardan los importes y se bloquean cambios a viajes, pagos y adelantos de esta quincena."
+              accion={cerrarQuincena.bind(null, desde, hasta, segmentos[0].huella)}
+              textoBoton="Cerrar quincena"
+            >
+              <label className="col-span-2 flex items-center gap-2 text-sm">
+                <input type="checkbox" name="confirmarCierre" required />
+                Confirmo que verifiqué y liquidé este periodo.
+              </label>
+            </BotonEditar>
+          )}
           {liquidaciones.length > 0 && (
             <dl className="grid grid-cols-2 overflow-hidden rounded-interno bg-white/50 ring-1 ring-borde ring-inset sm:grid-cols-3">
               <div className="panel-oscuro relative isolate col-span-2 overflow-hidden px-4 py-3.5 text-white sm:col-span-1">
@@ -936,9 +948,9 @@ function Recibo({
   calculo,
   rango,
 }: {
-  piloto: typeof pilotos.$inferSelect;
+  piloto: PilotoRecibo;
   rango: string;
-  calculo: ReturnType<typeof calcularLiquidacion>;
+  calculo: Liquidacion;
 }) {
   const { cantidadViajes, pagoViajes, viaticos, base, total, adelantos, prestamos, viajesPagados, pagadoPorViaje, liquido } =
     calculo;
@@ -983,11 +995,11 @@ function Recibo({
           </LineaRecibo>
           <LineaRecibo
             etiqueta="Viáticos"
-            detalle={`${cantidadViajes} × ${formatoQ(piloto.viaticoPorViaje)}`}
+            detalle="Según quincena"
           >
             <span className="font-medium text-tinta">{formatoQ(viaticos)}</span>
           </LineaRecibo>
-          <LineaRecibo etiqueta="Base" detalle={piloto.pagoDiario ? "Cobra diario: no lleva base" : undefined}>
+          <LineaRecibo etiqueta="Base" detalle={piloto.pagoDiario ? "Cobra diario: no lleva base" : "Quincenas completas"}>
             {piloto.pagoDiario ? (
               <span className="text-tenue">No aplica</span>
             ) : (
