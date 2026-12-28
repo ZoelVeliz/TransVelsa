@@ -12,8 +12,8 @@ import {
 } from "@/lib/acciones";
 import { ESTATUS_ASIGNADO, ESTATUS_VIAJE, LARGO_TEXTO_VIAJE } from "@/lib/constantes";
 import { camiones, db, gastos, pilotos, tarifas, viajes } from "@/lib/db";
-import { paginacion, param, paramFecha, paramNumero, type Params } from "@/lib/filtros";
-import { anioSemana, formatoFecha, formatoQ, horaFecha, hoyISO, rangoQuincena, rangoSemana, cantidad } from "@/lib/formato";
+import { paginacion, param, paramFecha, paramNumero, urlCon, type Params } from "@/lib/filtros";
+import { anioSemana, formatoFecha, formatoQ, horaFecha, hoyISO, rangoQuincena, textoRango, cantidad } from "@/lib/formato";
 import { BotonEditar, CamposPagoViaje, CamposViaje } from "@/components/dialogos";
 import { EditarPago } from "@/components/editar-registros";
 import { BORDE_ESTATUS } from "@/components/estatus";
@@ -73,11 +73,13 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   // La fecha de hoy se lee por visita, no en el prerender (Cache Components).
   await io();
 
-  // Sin ningún filtro en la URL se muestra la semana actual (lunes a domingo).
-  // Basta con que venga cualquier clave (aunque vacía, como al enviar el
-  // formulario) o ?todos=1 para respetar lo que pidió el usuario.
+  // Sin ningún filtro en la URL se muestra la quincena actual (1 al 15 o 16 a
+  // fin de mes), la misma con la que se paga a los pilotos. Basta con que venga
+  // cualquier clave (aunque vacía, como al enviar el formulario) o ?todos=1
+  // para respetar lo que pidió el usuario.
   const hoy = hoyISO();
-  const actual = { ...anioSemana(hoy), ...rangoSemana(hoy) };
+  const actual = anioSemana(hoy);
+  const quincena = rangoQuincena(hoy);
   const porDefecto = !CLAVES_FILTRO.some((k) => k in sp);
 
   // Rangos invertidos (p. ej. semana 40 a 38) se acomodan solos.
@@ -87,11 +89,11 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const [fechaDesde, fechaHasta] = ordenar(paramFecha(sp, "fechaDesde"), paramFecha(sp, "fechaHasta"));
   const filtro = porDefecto
     ? {
-        anio: actual.anio,
-        semanaDesde: actual.semana,
-        semanaHasta: actual.semana,
-        fechaDesde: actual.lunes,
-        fechaHasta: actual.domingo,
+        anio: undefined,
+        semanaDesde: undefined,
+        semanaHasta: undefined,
+        fechaDesde: quincena.desde,
+        fechaHasta: quincena.hasta,
         pilotoId: undefined,
         estatus: undefined,
       }
@@ -198,6 +200,23 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       filtro.pilotoId ||
       filtro.estatus,
   );
+  // Si las fechas del filtro son justo una quincena (y no se filtra por semanas),
+  // se muestra la banda para pasar a la anterior o a la siguiente; las flechas
+  // conservan los demás filtros (piloto, estatus).
+  const quincenaDe = filtro.fechaDesde && rangoQuincena(filtro.fechaDesde);
+  const enQuincena =
+    quincenaDe &&
+    quincenaDe.desde === filtro.fechaDesde &&
+    quincenaDe.hasta === filtro.fechaHasta &&
+    !filtro.anio &&
+    !filtro.semanaDesde &&
+    !filtro.semanaHasta
+      ? quincenaDe
+      : undefined;
+  const urlQuincena = (q: { desde: string }, correr: number) => {
+    const destino = rangoQuincena(q.desde, correr);
+    return urlCon("/viajes", sp, { fechaDesde: destino.desde, fechaHasta: destino.hasta, pagina: undefined, todos: undefined });
+  };
   const faltaFlota =
     listaTarifas.length === 0 || listaPilotos.length === 0 || listaCamiones.length === 0;
 
@@ -452,10 +471,17 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           </Filtros>
         }
       >
-        {(porDefecto || totalFilas > 0) && (
+        {(enQuincena || totalFilas > 0) && (
           <div className="space-y-3.5 border-b border-borde px-3 py-3 sm:px-5 sm:py-4">
-            {porDefecto && (
-              <BandaSemana semana={actual.semana} anio={actual.anio} lunes={actual.lunes} domingo={actual.domingo} />
+            {enQuincena && (
+              <BandaQuincena
+                desde={enQuincena.desde}
+                hasta={enQuincena.hasta}
+                esActual={enQuincena.desde === quincena.desde}
+                anterior={urlQuincena(enQuincena, -1)}
+                siguiente={urlQuincena(enQuincena, 1)}
+                actual={urlQuincena(quincena, 0)}
+              />
             )}
             {totalFilas > 0 && <Distribucion datos={distribucion} total={totalFilas} />}
           </div>
@@ -463,9 +489,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
         {filas.length === 0 ? (
           <Vacio
             icono={porDefecto ? "calendario" : "filtro"}
-            titulo={porDefecto ? "Semana sin viajes" : "Sin viajes"}
+            titulo={porDefecto ? "Quincena sin viajes" : "Sin viajes"}
             accion={
-              // En la vista por defecto "Ver todos los viajes" ya está en la banda de la semana.
+              // En la vista por defecto "Ver todos los viajes" ya está en la banda de la quincena.
               porDefecto ? (
                 !faltaFlota && (
                   <Link href="#nuevo-viaje" className={claseBotonSecundario}>
@@ -484,7 +510,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             }
           >
             {porDefecto
-              ? `Todavía no hay viajes en la semana ${actual.semana}. Agrega uno arriba o revisa semanas anteriores.`
+              ? `Todavía no hay viajes del ${textoRango(quincena.desde, quincena.hasta)}. Agrega uno arriba o revisa la quincena anterior.`
               : hayFiltros
                 ? "No hay viajes con estos filtros."
                 : "Todavía no hay viajes registrados."}
@@ -731,33 +757,66 @@ function fechaCorta(iso: string) {
 
 const etiquetaMini = "text-[10px] font-semibold tracking-[0.1em] text-tenue uppercase";
 
-// Aviso de la vista por defecto: la semana actual.
-function BandaSemana({ semana, anio, lunes, domingo }: { semana: number; anio: number; lunes: string; domingo: string }) {
+// Banda de la quincena en pantalla (por defecto, la actual), con flechas para
+// pasar a la anterior o a la siguiente.
+function BandaQuincena({
+  desde,
+  hasta,
+  esActual,
+  anterior,
+  siguiente,
+  actual,
+}: {
+  desde: string;
+  hasta: string;
+  esActual: boolean;
+  anterior: string;
+  siguiente: string;
+  actual: string;
+}) {
+  const [anio, mes, dia] = desde.split("-").map(Number);
+  const diaFin = Number(hasta.slice(8));
+  // Flechas cuadradas del mismo alto que los botones de al lado.
+  const flecha = `${claseBotonSecundario} w-11 shrink-0 px-0 sm:w-9 sm:px-0`;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-interno bg-marca-50 p-3 ring-1 ring-marca/15 ring-inset">
       <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
         <div className="relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-control bg-white text-center shadow-control ring-1 ring-marca/20">
           <div className="leading-none">
-            <span className={`block ${etiquetaMini}`}>Sem</span>
-            <span className="mt-0.5 block text-lg font-bold tabular-nums text-marca-oscuro">{semana}</span>
+            <span className={`block ${etiquetaMini}`}>{MESES[mes - 1]}</span>
+            <span className="mt-1 block text-[13px] font-bold tabular-nums text-marca-oscuro">
+              {dia}–{diaFin}
+            </span>
           </div>
           <span aria-hidden className="franja-marca absolute inset-x-0 bottom-0 h-0.5" />
         </div>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-marca-oscuro">
-            Mostrando la semana actual
-            <span className="sr-only"> (semana {semana})</span>
+            {esActual ? "Mostrando la quincena actual" : `Quincena del ${textoRango(desde, hasta)}`}
           </p>
           <p className="mt-0.5 text-xs text-tenue tabular-nums">
-            {fechaCorta(lunes)} – {fechaCorta(domingo)} {anio}
-            <span className="max-sm:hidden"> · {formatoFecha(lunes)} al {formatoFecha(domingo)}</span>
+            {fechaCorta(desde)} – {fechaCorta(hasta)} {anio}
+            <span className="max-sm:hidden"> · {formatoFecha(desde)} al {formatoFecha(hasta)}</span>
           </p>
         </div>
       </div>
-      <Link href={VER_TODOS} className={`${claseBotonSecundario} max-sm:w-full`}>
-        <Icono nombre="lista" />
-        Ver todos los viajes
-      </Link>
+      <div className="flex items-center gap-2 max-sm:w-full">
+        <Link href={anterior} className={flecha} aria-label="Quincena anterior" title="Quincena anterior">
+          <Icono nombre="chevronIzq" />
+        </Link>
+        {!esActual && (
+          <Link href={actual} className={claseBotonSecundario}>
+            Quincena actual
+          </Link>
+        )}
+        <Link href={siguiente} className={flecha} aria-label="Quincena siguiente" title="Quincena siguiente">
+          <Icono nombre="chevronDer" />
+        </Link>
+        <Link href={VER_TODOS} className={`${claseBotonSecundario} max-sm:flex-1`}>
+          <Icono nombre="lista" />
+          Ver todos los viajes
+        </Link>
+      </div>
     </div>
   );
 }
