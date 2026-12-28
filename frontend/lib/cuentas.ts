@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { contieneTexto } from "./busqueda";
 import { RESPONSABLES } from "./constantes";
 import { db } from "./db";
 
@@ -26,6 +27,8 @@ export type FiltroAsientos = {
   tipo?: (typeof TIPOS_ASIENTO)[number];
   fechaDesde?: string;
   fechaHasta?: string;
+  /** Palabras que debe tener la descripción (en gastos: "Diesel: …"). */
+  buscar?: string;
 };
 
 // Libro de cada cuenta: sus movimientos (una transferencia sale de una cuenta
@@ -61,6 +64,8 @@ function donde(f: FiltroAsientos): SQL {
   if (f.tipo) partes.push(sql`tipo = ${f.tipo}`);
   if (f.fechaDesde) partes.push(sql`fecha >= ${f.fechaDesde}`);
   if (f.fechaHasta) partes.push(sql`fecha <= ${f.fechaHasta}`);
+  // Filtra sobre `libro`: el saldo corrido ya se calculó con todos los asientos.
+  if (f.buscar) partes.push(contieneTexto(sql`descripcion`, f.buscar));
   return sql.join(partes, sql` and `);
 }
 

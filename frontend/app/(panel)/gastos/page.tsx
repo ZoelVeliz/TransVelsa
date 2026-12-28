@@ -4,9 +4,18 @@ import Link from "next/link";
 import { io } from "next/cache";
 import { Suspense } from "react";
 import { borrarGasto, crearGasto } from "@/lib/acciones";
+import { contieneTexto } from "@/lib/busqueda";
 import { CATEGORIAS_GASTO, RESPONSABLES } from "@/lib/constantes";
 import { camiones, db, gastos } from "@/lib/db";
-import { paginacion, param, paramFecha, paramNumero, urlCon, type Params } from "@/lib/filtros";
+import {
+  paginacion,
+  param,
+  paramFecha,
+  paramNumero,
+  paramTexto,
+  urlCon,
+  type Params,
+} from "@/lib/filtros";
 import { formatoFecha, formatoQ, hoyISO, cantidad } from "@/lib/formato";
 import { BotonBorrar, Formulario } from "@/components/interactivos";
 import { EditarGasto } from "@/components/editar-registros";
@@ -15,6 +24,7 @@ import {
   BarraHerramientas,
   BotonExcel,
   Campo,
+  CampoBusqueda,
   Cargando,
   claseBotonSecundario,
   claseContenedorTabla,
@@ -86,18 +96,20 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     fechaHasta,
     pagadoPor: RESPONSABLES.find((r) => r.nombre === param(sp, "pagadoPor"))?.nombre,
     camion: param(sp, "camion"),
+    buscar: paramTexto(sp, "buscar"),
   };
   const listaCamiones = await db.select().from(camiones).orderBy(asc(camiones.placa));
   // Solo se acepta "general" o el id de un camión que exista.
   const camionFiltrado = listaCamiones.find((c) => String(c.id) === filtro.camion);
   const filtroCamion = filtro.camion === GENERAL ? GENERAL : camionFiltrado ? String(camionFiltrado.id) : undefined;
 
-  // Periodo (año, semana, fechas): aplica a todo lo de la página.
+  // Periodo (año, semana, fechas) y búsqueda por descripción: aplican a todo lo de la página.
   const condicionesPeriodo: SQL[] = [];
   if (filtro.anio) condicionesPeriodo.push(eq(gastos.anio, filtro.anio));
   if (filtro.semana) condicionesPeriodo.push(eq(gastos.semana, filtro.semana));
   if (filtro.fechaDesde) condicionesPeriodo.push(gte(gastos.fecha, filtro.fechaDesde));
   if (filtro.fechaHasta) condicionesPeriodo.push(lte(gastos.fecha, filtro.fechaHasta));
+  if (filtro.buscar) condicionesPeriodo.push(contieneTexto(gastos.descripcion, filtro.buscar));
 
   // Todos los filtros: cifras de arriba y tablas.
   const condiciones: SQL[] = [...condicionesPeriodo];
@@ -193,11 +205,17 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   ]);
 
   const hayFiltros = Boolean(
-    filtro.anio || filtro.semana || filtro.fechaDesde || filtro.fechaHasta || filtro.pagadoPor || filtroCamion,
+    filtro.anio ||
+      filtro.semana ||
+      filtro.fechaDesde ||
+      filtro.fechaHasta ||
+      filtro.pagadoPor ||
+      filtroCamion ||
+      filtro.buscar,
   );
   const nTotal = nDiesel + nRepuestos + nPagos;
   // El Excel de gastos y cuentas usa el periodo (año, semana y fechas); los
-  // filtros de persona y camión no aplican: trae todo.
+  // filtros de persona, camión y descripción no aplican: trae todo.
   const paramsExcel = new URLSearchParams();
   if (filtro.anio) paramsExcel.set("anio", String(filtro.anio));
   if (filtro.anio && filtro.semana) paramsExcel.set("semana", String(filtro.semana));
@@ -213,6 +231,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     contexto.push(`${formatoFecha(filtro.fechaDesde)} – ${formatoFecha(filtro.fechaHasta)}`);
   else if (filtro.fechaDesde) contexto.push(`Desde ${formatoFecha(filtro.fechaDesde)}`);
   else if (filtro.fechaHasta) contexto.push(`Hasta ${formatoFecha(filtro.fechaHasta)}`);
+  if (filtro.buscar) contexto.push(`Descripción: “${filtro.buscar}”`);
   if (filtro.pagadoPor) contexto.push(`Pagó ${filtro.pagadoPor}`);
   if (filtroCamion === GENERAL) contexto.push("Gastos generales");
   else if (camionFiltrado) contexto.push(`Camión ${camionFiltrado.placa}`);
@@ -395,6 +414,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       <BarraHerramientas>
         <Filtros action="/gastos" activos={hayFiltros} plegable>
           {porPagina !== 20 && <input type="hidden" name="porPagina" value={porPagina} />}
+          <CampoBusqueda defaultValue={filtro.buscar} placeholder="Ej. latas, cochero" />
           <Campo etiqueta="Año">
             <select name="anio" defaultValue={filtro.anio ?? ""} className={`${claseInput} sm:w-28`}>
               <option value="">Todos</option>

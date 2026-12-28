@@ -10,6 +10,12 @@ export function paramNumero(sp: Params, clave: string) {
   return Number.isInteger(v) && v > 0 ? v : undefined;
 }
 
+// Texto libre de un buscador: sin espacios de sobra y como mucho 80 caracteres.
+export const LARGO_BUSQUEDA = 80;
+export function paramTexto(sp: Params, clave: string) {
+  return param(sp, clave)?.replace(/\s+/g, " ").trim().slice(0, LARGO_BUSQUEDA) || undefined;
+}
+
 // Fecha "AAAA-MM-DD" tal como la envía un <input type="date">; descarta las
 // que no existen en el calendario (2026-02-30, 0000-00-00).
 export function paramFecha(sp: Params, clave: string) {

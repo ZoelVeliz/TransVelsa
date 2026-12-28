@@ -11,7 +11,7 @@ import {
   totalesAsientos,
   type Asiento,
 } from "@/lib/cuentas";
-import { paginacion, param, paramFecha, urlCon, type Params } from "@/lib/filtros";
+import { paginacion, param, paramFecha, paramTexto, urlCon, type Params } from "@/lib/filtros";
 import { formatoFecha, formatoQ, hoyISO } from "@/lib/formato";
 import { BotonBorrar, Formulario } from "@/components/interactivos";
 import { EditarCaja } from "@/components/editar-registros";
@@ -20,6 +20,7 @@ import {
   BarraHerramientas,
   BotonExcel,
   Campo,
+  CampoBusqueda,
   Cargando,
   claseBotonSecundario,
   claseContenedorTabla,
@@ -108,6 +109,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
     tipo: TIPOS_ASIENTO.find((t) => t === param(sp, "tipo")),
     fechaDesde,
     fechaHasta,
+    buscar: paramTexto(sp, "buscar"),
   };
 
   const [saldos, totales] = await Promise.all([obtenerSaldos(), totalesAsientos(filtro)]);
@@ -117,8 +119,10 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
   const totalGeneral = saldos.reduce((s, c) => s + c.saldo, 0);
   const entradasGeneral = saldos.reduce((s, c) => s + c.entradas, 0);
   const salidasGeneral = saldos.reduce((s, c) => s + c.salidas, 0);
-  const hayFiltro = Boolean(filtro.cuenta || filtro.tipo || filtro.fechaDesde || filtro.fechaHasta);
-  // El Excel usa solo las fechas: siempre trae todas las cuentas y todos los tipos.
+  const hayFiltro = Boolean(
+    filtro.cuenta || filtro.tipo || filtro.fechaDesde || filtro.fechaHasta || filtro.buscar,
+  );
+  // El Excel usa solo las fechas: siempre trae todas las cuentas, tipos y descripciones.
   const paramsExcel = new URLSearchParams();
   if (filtro.fechaDesde) paramsExcel.set("fechaDesde", filtro.fechaDesde);
   if (filtro.fechaHasta) paramsExcel.set("fechaHasta", filtro.fechaHasta);
@@ -271,6 +275,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       <BarraHerramientas>
         <Filtros action="/movimientos" activos={hayFiltro} plegable>
           {porPagina !== 20 && <input type="hidden" name="porPagina" value={porPagina} />}
+          <CampoBusqueda defaultValue={filtro.buscar} placeholder="Ej. diésel, viáticos" />
           <Campo etiqueta="Cuenta">
             <select name="cuenta" defaultValue={filtro.cuenta ?? ""} className={`${claseInput} sm:min-w-36`}>
               <option value="">Todas</option>
@@ -327,7 +332,9 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
             }
           >
             {hayFiltro
-              ? "Prueba con otras fechas u otra cuenta."
+              ? filtro.buscar
+                ? `Ninguna descripción tiene “${filtro.buscar}”. Prueba con otra palabra o quita filtros.`
+                : "Prueba con otras fechas u otra cuenta."
               : "Registra el saldo inicial de cada cuenta para empezar a llevar la caja."}
           </Vacio>
         ) : (

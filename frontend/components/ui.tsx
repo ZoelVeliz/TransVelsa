@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatoQ } from "@/lib/formato";
 import { Icono, type NombreIcono } from "./iconos";
-import { BotonFiltrar, FormFiltros } from "./filtros";
+import { LARGO_BUSQUEDA } from "@/lib/filtros";
+import { BotonFiltrar, BuscadorFiltro, FormFiltros } from "./filtros";
 import { PlegableMovil } from "./plegable";
 
 export { Icono, type NombreIcono } from "./iconos";
@@ -245,6 +246,30 @@ export function Filtros({
     >
       {plegable ? <PlegableMovil activos={activos}>{contenido}</PlegableMovil> : contenido}
     </FormFiltros>
+  );
+}
+
+// Buscador por descripción para <Filtros>: se aplica solo al dejar de escribir
+// (?buscar=...). Sin mayúsculas ni tildes que importen: ver lib/busqueda.ts.
+export function CampoBusqueda({
+  defaultValue,
+  placeholder,
+  etiqueta = "Descripción",
+}: {
+  defaultValue?: string;
+  placeholder?: string;
+  etiqueta?: string;
+}) {
+  return (
+    <Campo etiqueta={etiqueta} ancho>
+      <BuscadorFiltro
+        name="buscar"
+        defaultValue={defaultValue}
+        placeholder={placeholder}
+        maxLength={LARGO_BUSQUEDA}
+        className={claseInput}
+      />
+    </Campo>
   );
 }
 
