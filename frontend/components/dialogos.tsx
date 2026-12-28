@@ -14,7 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { CamposTarifa, Estado, PreviaTarifa } from "@/lib/acciones";
-import { pagoDeTarifa, RESPONSABLES } from "@/lib/constantes";
+import { LARGO_TEXTO_VIAJE, pagoDeTarifa, RESPONSABLES } from "@/lib/constantes";
 import { formatoFecha, formatoQ } from "@/lib/formato";
 import { confirmar } from "./confirmar";
 import { Icono, type NombreIcono } from "./iconos";
@@ -409,6 +409,8 @@ export type ViajeEditable = {
   planta: string;
   destino: string;
   producto: string;
+  cliente: string | null;
+  detalle: string | null;
   tarifaFlete: number;
   pagoChofer: number;
   /** Si su piloto cobra diario (null: sin piloto). */
@@ -551,6 +553,12 @@ export function CamposViaje({
           </select>
         </Campo>
       </div>
+      <Campo etiqueta="Cliente" ayuda="Opcional. Ferretería, bodega…">
+        <input name="cliente" defaultValue={v.cliente ?? ""} maxLength={LARGO_TEXTO_VIAJE} autoComplete="off" className={claseInput} />
+      </Campo>
+      <Campo etiqueta="Detalle" ayuda="Opcional. Qué se carga">
+        <input name="detalle" defaultValue={v.detalle ?? ""} maxLength={LARGO_TEXTO_VIAJE} autoComplete="off" placeholder="Ej. 630 Obrero" className={claseInput} />
+      </Campo>
       <Campo etiqueta="Tarifa flete">
         <EntradaQ name="tarifaFlete" value={flete} onChange={(e) => setFlete(e.target.value)} />
       </Campo>

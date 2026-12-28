@@ -74,6 +74,9 @@ export const viajes = pgTable("viajes", {
   // Día en que el cliente espera recibir el pedido (la `fecha` es la de carga).
   // Solo informativo: no se usa para liquidar.
   entregaProgramada: date("entrega_programada"),
+  // A quién se entrega (ferretería, bodega...) y qué se carga. Solo informativos.
+  cliente: text("cliente"),
+  detalle: text("detalle"),
 });
 
 if (!process.env.DATABASE_URL) {

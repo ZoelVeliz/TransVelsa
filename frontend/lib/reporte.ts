@@ -198,6 +198,8 @@ export async function obtenerDetalle({ anio, desde, hasta }: Periodo) {
           tarifaFlete: viajes.tarifaFlete,
           pagoChofer: viajes.pagoChofer,
           fechaEntrega: viajes.fechaEntrega,
+          cliente: viajes.cliente,
+          detalle: viajes.detalle,
         })
         .from(viajes)
         .leftJoin(camiones, eq(viajes.camionId, camiones.id))

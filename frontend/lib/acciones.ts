@@ -19,7 +19,7 @@ import {
   viajes,
 } from "./db";
 import { anioSemana, hoyISO, rangoQuincena } from "./formato";
-import { datosCaja, datosGasto, datosMovimiento, datosPago, datosTarifa, ErrorCampo, esFecha, fecha, id, numero, opcion, texto } from "./formularios-registros";
+import { datosCaja, datosGasto, datosMovimiento, datosPago, datosTarifa, ErrorCampo, esFecha, fecha, id, numero, opcion, texto, textoLibre } from "./formularios-registros";
 import {
   condicionCaja, condicionGasto, condicionMovimiento, condicionPago, condicionTarifa,
   type CajaOriginal, type GastoOriginal, type MovimientoOriginal, type PagoOriginal, type TarifaOriginal,
@@ -99,6 +99,8 @@ export async function crearViaje(_: Estado, form: FormData) {
       planta: texto(form, "planta"),
       destino: tarifa.destino,
       producto: tarifa.producto,
+      cliente: textoLibre(form, "cliente", "Cliente"),
+      detalle: textoLibre(form, "detalle", "Detalle"),
       tarifaFlete: tarifa.monto,
       pagoChofer: pagoDeTarifa(tarifa, pagoDiario),
       estatus: opcion(form, "estatus", ESTATUS_ASIGNADO),
@@ -131,6 +133,8 @@ export async function editarViaje(viajeId: number, _: Estado, form: FormData) {
       ...anioSemana(dia),
       entregaProgramada: entregaProgramada(form, dia),
       planta: texto(form, "planta", "Planta"),
+      cliente: textoLibre(form, "cliente", "Cliente"),
+      detalle: textoLibre(form, "detalle", "Detalle"),
       tarifaFlete: numero(form, "tarifaFlete", "Tarifa flete"),
       pagoChofer: numero(form, "pagoChofer", "Pago chofer"),
     };

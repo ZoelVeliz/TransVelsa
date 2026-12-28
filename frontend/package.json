@@ -16,6 +16,7 @@
     "db:entrega-programada": "tsx --env-file=.env scripts/migrar-entrega-programada.ts",
     "db:pago-viaje": "tsx --env-file=.env scripts/migrar-pago-viaje.ts",
     "db:pago-diario": "tsx --env-file=.env scripts/migrar-pago-diario.ts",
+    "db:cliente-detalle": "tsx --env-file=.env scripts/migrar-cliente-detalle.ts",
     "usuario:admin": "tsx --env-file=.env scripts/crear-admin.ts",
     "db:liquidaciones": "tsx --env-file=.env scripts/migrar-liquidaciones.ts",
     "test:liquidaciones": "node --import tsx --test tests/liquidaciones.test.ts",

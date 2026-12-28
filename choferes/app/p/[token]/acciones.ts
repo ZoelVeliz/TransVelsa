@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { db, tarifas, viajes } from "@/lib/db";
 import { anioSemana } from "@/lib/fechas";
+import { LARGO_TEXTO } from "@/lib/limites";
 import { tokenPedidosValido } from "@/lib/pedidos";
 
 export type EstadoPedido = { ok?: boolean; error?: string; pedido?: string };
@@ -19,6 +20,8 @@ function esFecha(valor: string) {
 }
 
 const campo = (form: FormData, nombre: string) => String(form.get(nombre) ?? "").trim();
+// Texto libre opcional: espacios repetidos se juntan; vacío = null.
+const opcional = (form: FormData, nombre: string) => campo(form, nombre).replace(/\s+/g, " ") || null;
 
 /**
  * Crea un viaje "Por asignar": sin camión ni piloto, que pone la oficina.
@@ -33,6 +36,8 @@ export async function crearPedido(token: string, _: EstadoPedido, form: FormData
   const entregaProgramada = campo(form, "entregaProgramada");
   const planta = campo(form, "planta").toUpperCase();
   const tarifaId = Number(campo(form, "tarifaId"));
+  const cliente = opcional(form, "cliente");
+  const detalle = opcional(form, "detalle");
   if (!pedido) return { error: "Escribe el número de pedido." };
   if (pedido.length > 60) return { error: "El número de pedido es demasiado largo." };
   if (!esFecha(fecha)) return { error: "Elige una fecha de carga válida." };
@@ -40,6 +45,8 @@ export async function crearPedido(token: string, _: EstadoPedido, form: FormData
   if (entregaProgramada < fecha) return { error: "La fecha de entrega no puede ser antes de la de carga." };
   if (!planta) return { error: "Escribe la planta." };
   if (!Number.isSafeInteger(tarifaId)) return { error: "Elige el destino." };
+  if ((cliente?.length ?? 0) > LARGO_TEXTO) return { error: `El cliente es demasiado largo (máximo ${LARGO_TEXTO} caracteres).` };
+  if ((detalle?.length ?? 0) > LARGO_TEXTO) return { error: `El detalle es demasiado largo (máximo ${LARGO_TEXTO} caracteres).` };
 
   try {
     const [tarifa] = await db.select().from(tarifas).where(eq(tarifas.id, tarifaId)).limit(1);
@@ -52,6 +59,8 @@ export async function crearPedido(token: string, _: EstadoPedido, form: FormData
       planta,
       destino: tarifa.destino,
       producto: tarifa.producto,
+      cliente,
+      detalle,
       tarifaFlete: tarifa.monto,
       pagoChofer: tarifa.pagoChofer,
       estatus: "Por asignar",

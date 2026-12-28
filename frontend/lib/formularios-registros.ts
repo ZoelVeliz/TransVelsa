@@ -1,4 +1,4 @@
-import { CATEGORIAS_GASTO, RESPONSABLES, TIPOS_MOVIMIENTO, TIPOS_MOVIMIENTO_CAJA } from "./constantes";
+import { CATEGORIAS_GASTO, LARGO_TEXTO_VIAJE, RESPONSABLES, TIPOS_MOVIMIENTO, TIPOS_MOVIMIENTO_CAJA } from "./constantes";
 import { anioSemana } from "./formato";
 
 // `nombre` es como se llama el campo en pantalla (para el mensaje de error).
@@ -6,6 +6,13 @@ export function texto(form: FormData, campo: string, nombre = campo) {
   const valor = String(form.get(campo) ?? "").trim();
   if (!valor) throw new ErrorCampo(`Falta el campo "${nombre}"`);
   return valor;
+}
+
+// Texto libre opcional (cliente, detalle): espacios repetidos se juntan; vacío = null.
+export function textoLibre(form: FormData, campo: string, nombre = campo, largo = LARGO_TEXTO_VIAJE) {
+  const valor = String(form.get(campo) ?? "").replace(/\s+/g, " ").trim();
+  if (valor.length > largo) throw new ErrorCampo(`"${nombre}" es muy largo: máximo ${largo} caracteres`);
+  return valor || null;
 }
 
 export function numero(form: FormData, campo: string, nombre = campo) {

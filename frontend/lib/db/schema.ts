@@ -109,6 +109,10 @@ export const viajes = pgTable("viajes", {
   // Día en que el cliente espera recibir el pedido (la `fecha` es la de carga).
   // Solo informativo: no se usa para liquidar.
   entregaProgramada: date("entrega_programada"),
+  // A quién se entrega (ferretería, bodega...) y qué se carga ("630 Obrero").
+  // Solo informativos: el flete sale del destino/producto del tarifario.
+  cliente: text("cliente"),
+  detalle: text("detalle"),
   creadoEn: timestamp("creado_en").notNull().defaultNow(),
 });
 

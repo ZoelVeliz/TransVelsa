@@ -21,6 +21,9 @@ export const pagoDeTarifa = (
   pagoDiario: boolean,
 ) => (pagoDiario ? tarifa.pagoDiario : tarifa.pagoChofer);
 
+// Largo máximo del cliente y del detalle de un viaje.
+export const LARGO_TEXTO_VIAJE = 120;
+
 export const CATEGORIAS_GASTO = ["Diesel", "Repuestos"] as const;
 
 export const TIPOS_MOVIMIENTO = ["Adelanto", "Prestamo"] as const;

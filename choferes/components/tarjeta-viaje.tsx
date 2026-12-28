@@ -14,6 +14,9 @@ export type Viaje = {
   fecha: string;
   destino: string;
   producto: string;
+  /** A quién se entrega (ferretería, bodega...) y qué se carga; opcionales. */
+  cliente: string | null;
+  detalle: string | null;
   planta: string;
   placa: string;
   estatus: EstatusViaje;
@@ -109,9 +112,18 @@ export function TarjetaViaje({
         >
           {viaje.destino}
         </h3>
-        <p className="mt-1.5 flex items-center gap-2 text-lg font-medium text-tinta">
-          <Icono nombre="paquete" className="size-5 shrink-0 text-tenue" />
-          {viaje.producto}
+        {viaje.cliente && viaje.cliente !== viaje.destino && (
+          <p className="mt-1.5 flex items-start gap-2 text-lg font-semibold break-words text-tinta">
+            <Icono nombre="ubicacion" className="mt-1 size-5 shrink-0 text-tenue" />
+            <span className="min-w-0">
+              <span className="sr-only">Entregar a: </span>
+              {viaje.cliente}
+            </span>
+          </p>
+        )}
+        <p className="mt-1.5 flex items-start gap-2 text-lg font-medium break-words text-tinta">
+          <Icono nombre="paquete" className="mt-1 size-5 shrink-0 text-tenue" />
+          <span className="min-w-0">{viaje.detalle ?? viaje.producto}</span>
         </p>
 
         <RutaViaje planta={viaje.planta} destino={viaje.destino} estatus={estatus} />
@@ -185,9 +197,10 @@ export function TarjetaViaje({
             <div className="mt-4 rounded-2xl bg-linear-to-b from-fondo to-white p-4 shadow-[inset_0_1px_0_white] ring-1 ring-borde">
               <p className="text-sm font-medium tracking-[0.1em] text-tenue uppercase">Destino</p>
               <p className="font-display text-[1.75rem] leading-tight font-semibold break-words">{viaje.destino}</p>
+              {viaje.cliente && viaje.cliente !== viaje.destino && <p className="mt-1 text-lg font-semibold break-words">{viaje.cliente}</p>}
               <p className="mt-1 text-lg">
                 Pedido <span className="cifra font-bold">{viaje.pedido}</span>
-                <span className="text-tenue"> · {viaje.producto}</span>
+                <span className="text-tenue"> · {viaje.detalle ?? viaje.producto}</span>
               </p>
             </div>
 

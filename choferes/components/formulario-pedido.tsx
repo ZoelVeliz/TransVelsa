@@ -2,6 +2,7 @@
 
 import { startTransition, useActionState, useEffect, useRef } from "react";
 import type { EstadoPedido } from "@/app/p/[token]/acciones";
+import { LARGO_TEXTO } from "@/lib/limites";
 import { useAvisar } from "./avisos";
 import { Icono } from "./iconos";
 
@@ -53,7 +54,7 @@ export function FormularioPedido({
         </span>
         <div>
           <h2 className="font-display text-xl leading-tight font-semibold">Datos del pedido</h2>
-          <p className="text-sm text-tenue">Todos los campos son obligatorios</p>
+          <p className="text-sm text-tenue">Cliente y detalle son opcionales</p>
         </div>
       </div>
       <Campo etiqueta="Número de pedido">
@@ -70,6 +71,12 @@ export function FormularioPedido({
             </option>
           ))}
         </select>
+      </Campo>
+      <Campo etiqueta="Cliente (opcional)">
+        <input name="cliente" maxLength={LARGO_TEXTO} autoComplete="off" placeholder="Ej. Ferretería Krisly" className={claseCampo} />
+      </Campo>
+      <Campo etiqueta="Detalle (opcional)">
+        <input name="detalle" maxLength={LARGO_TEXTO} autoComplete="off" placeholder="Ej. 420 UGC - 210 Obrero" className={claseCampo} />
       </Campo>
       <div className="grid grid-cols-2 gap-3">
         <Campo etiqueta="Fecha de carga">

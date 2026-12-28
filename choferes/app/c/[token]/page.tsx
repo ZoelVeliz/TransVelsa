@@ -57,6 +57,8 @@ async function Inicio({ params }: { params: PageProps<"/c/[token]">["params"] })
     fecha: viajes.fecha,
     destino: viajes.destino,
     producto: viajes.producto,
+    cliente: viajes.cliente,
+    detalle: viajes.detalle,
     planta: viajes.planta,
     placa: camiones.placa,
     estatus: viajes.estatus,
@@ -232,8 +234,9 @@ function FilaEntregado({ viaje, hoy, ultimo }: { viaje: Viaje; hoy: string; ulti
       </span>
       <div className="min-w-0 flex-1">
         <p className="font-display text-xl leading-tight font-semibold break-words">{viaje.destino}</p>
+        {viaje.cliente && viaje.cliente !== viaje.destino && <p className="mt-0.5 text-base font-semibold break-words text-tinta">{viaje.cliente}</p>}
         <p className="mt-0.5 text-base text-tenue">
-          {viaje.producto} · Pedido <span className="cifra font-semibold text-tinta">{viaje.pedido}</span>
+          {viaje.detalle ?? viaje.producto} · Pedido <span className="cifra font-semibold text-tinta">{viaje.pedido}</span>
         </p>
         <p className="cifra text-base text-tenue">
           {etiqueta ? `${etiqueta}, ` : ""}

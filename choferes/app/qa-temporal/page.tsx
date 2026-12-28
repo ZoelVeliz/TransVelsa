@@ -5,7 +5,7 @@ import { Cabecera, Logo } from "@/components/marca";
 import { TarjetaViaje, type Viaje } from "@/components/tarjeta-viaje";
 
 const HOY = "2026-11-09";
-const base = { planta: "Planta Escuintla", placa: "C-123BCD", producto: "Cemento gris 42.5kg" };
+const base = { planta: "Planta Escuintla", placa: "C-123BCD", producto: "Cemento gris 42.5kg", cliente: null, detalle: null };
 const V: Viaje[] = [
   { id: 1, pedido: "PED-104522", fecha: HOY, destino: "Quetzaltenango", estatus: "En ruta", ...base },
   { id: 2, pedido: "PED-104530", fecha: HOY, destino: "San Pedro Sacatepéquez, San Marcos", estatus: "Programado", ...base },

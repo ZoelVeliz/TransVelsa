@@ -201,7 +201,7 @@ export async function GET(request: NextRequest) {
   const hojaViajes = libro.addWorksheet("Viajes", {
     views: [{ state: "frozen", ySplit: 3 }],
   });
-  titulo(hojaViajes, "PLANIFICACIÓN Y PROGRAMACIÓN DE VIAJES", rango, 12);
+  titulo(hojaViajes, "PLANIFICACIÓN Y PROGRAMACIÓN DE VIAJES", rango, 14);
   tabla(
     hojaViajes,
     3,
@@ -219,6 +219,9 @@ export async function GET(request: NextRequest) {
       { titulo: "Pago chofer", ancho: 14, formato: Q, alinear: "right" },
       // La liquidación paga cada viaje por este día (o por "Fecha" si está vacío).
       { titulo: "Fecha entrega", ancho: 13, formato: "dd/mm/yyyy", alinear: "center" },
+      // Al final para no mover las columnas del Excel original.
+      { titulo: "Cliente", ancho: 30 },
+      { titulo: "Detalle", ancho: 26 },
     ],
     detalle.viajes.map((v) => [
       v.pedido,
@@ -233,6 +236,8 @@ export async function GET(request: NextRequest) {
       v.tarifaFlete,
       v.pagoChofer,
       v.fechaEntrega ? aFecha(v.fechaEntrega) : "",
+      v.cliente ?? "",
+      v.detalle ?? "",
     ]),
     { etiqueta: "Total", columnas: [10, 11] },
   );

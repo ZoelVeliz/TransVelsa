@@ -9,6 +9,8 @@ export type ViajePlan = {
   entregaProgramada: string | null;
   destino: string;
   producto: string;
+  cliente: string | null;
+  detalle: string | null;
   planta: string;
   estatus: EstatusViaje;
   placa: string | null;
@@ -52,6 +54,8 @@ export function viajesDelPeriodo(
       entregaProgramada: viajes.entregaProgramada,
       destino: viajes.destino,
       producto: viajes.producto,
+      cliente: viajes.cliente,
+      detalle: viajes.detalle,
       planta: viajes.planta,
       estatus: viajes.estatus,
       placa: camiones.placa,

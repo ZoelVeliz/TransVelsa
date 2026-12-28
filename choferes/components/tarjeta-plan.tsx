@@ -37,8 +37,9 @@ export function TarjetaPlan({ viaje: v, hoy }: { viaje: ViajePlan; hoy: string }
       </div>
       <div className="min-w-0 flex-1">
         <p className="font-display text-xl leading-tight font-semibold break-words">{v.destino}</p>
+        {v.cliente && v.cliente !== v.destino && <p className="mt-0.5 text-base font-semibold break-words text-tinta">{v.cliente}</p>}
         <p className="mt-0.5 text-base text-tenue">
-          {v.producto} · Pedido <span className="cifra font-semibold text-tinta">{v.pedido}</span>
+          {v.detalle ?? v.producto} · Pedido <span className="cifra font-semibold text-tinta">{v.pedido}</span>
         </p>
         {v.entregaProgramada && (
           <p className="mt-1 text-sm text-tenue">

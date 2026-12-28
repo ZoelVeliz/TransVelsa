@@ -10,7 +10,7 @@ import {
   editarViaje,
   pagarViaje,
 } from "@/lib/acciones";
-import { ESTATUS_ASIGNADO, ESTATUS_VIAJE } from "@/lib/constantes";
+import { ESTATUS_ASIGNADO, ESTATUS_VIAJE, LARGO_TEXTO_VIAJE } from "@/lib/constantes";
 import { camiones, db, gastos, pilotos, tarifas, viajes } from "@/lib/db";
 import { paginacion, param, paramFecha, paramNumero, type Params } from "@/lib/filtros";
 import { anioSemana, formatoFecha, formatoQ, horaFecha, hoyISO, rangoQuincena, rangoSemana, cantidad } from "@/lib/formato";
@@ -157,6 +157,8 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
       planta: viajes.planta,
       destino: viajes.destino,
       producto: viajes.producto,
+      cliente: viajes.cliente,
+      detalle: viajes.detalle,
       estatus: viajes.estatus,
       tarifaFlete: viajes.tarifaFlete,
       pagoChofer: viajes.pagoChofer,
@@ -369,6 +371,24 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                   ))}
                 </select>
               </Campo>
+              <Campo etiqueta="Cliente (opcional)" ancho>
+                <input
+                  name="cliente"
+                  autoComplete="off"
+                  maxLength={LARGO_TEXTO_VIAJE}
+                  placeholder="Ej. Ferretería Krisly"
+                  className={`${claseInput} sm:w-56`}
+                />
+              </Campo>
+              <Campo etiqueta="Detalle (opcional)" ancho>
+                <input
+                  name="detalle"
+                  autoComplete="off"
+                  maxLength={LARGO_TEXTO_VIAJE}
+                  placeholder="Ej. 420 UGC - 210 Obrero"
+                  className={`${claseInput} sm:w-56`}
+                />
+              </Campo>
             </Formulario>
           </PanelAlta>
         )}
@@ -487,6 +507,7 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                   <tr>
                     <th>Pedido</th>
                     <th>Carga</th>
+                    <th>Cliente / Detalle</th>
                     <th>Destino / Producto</th>
                     <th>Piloto</th>
                     <th>Placa</th>
@@ -520,7 +541,17 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                             </span>
                           )}
                         </td>
-                        <td className="min-w-44">
+                        <td className="max-w-56 min-w-40">
+                          {f.cliente || f.detalle ? (
+                            <>
+                              {f.cliente && <span className="block font-medium leading-snug wrap-break-word text-tinta">{f.cliente}</span>}
+                              {f.detalle && <span className="block text-xs leading-snug wrap-break-word text-tenue">{f.detalle}</span>}
+                            </>
+                          ) : (
+                            <span className="text-suave" aria-label="Sin cliente">—</span>
+                          )}
+                        </td>
+                        <td className="min-w-36">
                           <span className="block font-medium leading-snug text-tinta">{f.destino}</span>
                           <span className="block text-xs leading-snug text-tenue">{f.producto}</span>
                         </td>
@@ -560,10 +591,10 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
                 <tfoot>
                   <tr className={claseTotal}>
                     {/* La columna Planta se oculta antes de 2xl: el colSpan cambia con ella. */}
-                    <td colSpan={6} className="2xl:hidden">
+                    <td colSpan={7} className="2xl:hidden">
                       <EtiquetaTotal activos={activos} />
                     </td>
-                    <td colSpan={7} className="max-2xl:hidden">
+                    <td colSpan={8} className="max-2xl:hidden">
                       <EtiquetaTotal activos={activos} />
                     </td>
                     <td className="text-right text-base whitespace-nowrap tabular-nums">{formatoQ(total)}</td>
@@ -634,6 +665,8 @@ type FilaViaje = {
   planta: string;
   destino: string;
   producto: string;
+  cliente: string | null;
+  detalle: string | null;
   estatus: Estatus;
   tarifaFlete: number;
   pagoChofer: number;
@@ -804,6 +837,14 @@ function TarjetaViaje({ viaje: f, estatus, acciones }: { viaje: FilaViaje; estat
             {f.destino}
           </p>
           <p className="text-sm leading-snug wrap-break-word text-tenue">{f.producto}</p>
+          {/* El cliente no se repite si se llama igual que el destino (p. ej. Delemur Jalapa). */}
+          {((f.cliente && f.cliente !== f.destino) || f.detalle) && (
+            <p className="mt-1.5 text-sm leading-snug wrap-break-word text-tinta">
+              {f.cliente && f.cliente !== f.destino && <span className="font-semibold">{f.cliente}</span>}
+              {f.cliente && f.cliente !== f.destino && f.detalle && <span className="text-suave"> · </span>}
+              {f.detalle}
+            </p>
+          )}
         </div>
       </div>
 
@@ -853,8 +894,9 @@ function TarjetaViaje({ viaje: f, estatus, acciones }: { viaje: FilaViaje; estat
 }
 
 // Ficha del viaje en la confirmación de borrado.
-function detallesViaje(f: { destino: string; producto: string; fecha: string; tarifaFlete: number }) {
+function detallesViaje(f: { destino: string; producto: string; cliente: string | null; fecha: string; tarifaFlete: number }) {
   return [
+    ...(f.cliente ? [{ etiqueta: "Cliente", valor: f.cliente }] : []),
     { etiqueta: "Destino", valor: `${f.destino} · ${f.producto}` },
     { etiqueta: "Fecha", valor: formatoFecha(f.fecha) },
     { etiqueta: "Flete", valor: formatoQ(f.tarifaFlete) },
