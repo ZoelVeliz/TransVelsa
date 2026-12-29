@@ -19,6 +19,7 @@ export const COLOR_RESPONSABLE: Record<(typeof RESPONSABLES)[number]["nombre"], 
   Mama: "FF4ADE80",
   Joelmir: "FF7DD3FC",
   "Caja chica": "FF1E3A8A",
+  Efectivo: "FFA78BFA",
 };
 // Rellenos oscuros que necesitan letra blanca.
 export const OSCUROS = new Set(["FF1E3A8A", NEGRO, AZUL, ROJO]);

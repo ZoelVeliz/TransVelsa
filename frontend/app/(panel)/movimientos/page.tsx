@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { borrarMovimientoCaja, crearMovimientoCaja } from "@/lib/acciones";
 import { RESPONSABLES, TIPOS_MOVIMIENTO_CAJA } from "@/lib/constantes";
 import {
+  CAJAS,
   CUENTAS,
   listarAsientos,
   obtenerSaldos,
@@ -86,7 +87,7 @@ export default function Page(props: PageProps<"/movimientos">) {
         eyebrow="Dinero"
         icono="billetera"
         titulo="Caja y cuentas"
-        descripcion="Saldo de Caja chica y de cada persona: lo que entra, sale y se gasta"
+        descripcion="Saldo de Caja chica, Efectivo y cada persona: lo que entra, sale y se gasta"
       />
       <Suspense fallback={<Cargando />}>
         <Contenido searchParams={props.searchParams} />
@@ -138,9 +139,10 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
 
   return (
     <>
-      {/* Total y Caja chica ocupan dos columnas: con 4 personas más no queda ninguna tarjeta sola. */}
+      {/* En escritorio el total ocupa dos filas, con Caja chica y Efectivo al lado y las 4 personas
+          debajo: no queda ninguna tarjeta sola. */}
       <section aria-label="Saldos por cuenta" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div data-destello className="panel-oscuro relative isolate col-span-2 flex flex-col overflow-hidden rounded-tarjeta p-4 text-white animate-entrada sm:p-6">
+        <div data-destello className="panel-oscuro relative isolate col-span-2 lg:row-span-2 flex flex-col overflow-hidden rounded-tarjeta p-4 text-white animate-entrada sm:p-6">
           <div aria-hidden className="franjas-diagonales absolute inset-y-0 right-0 -z-10 w-3/4 opacity-80" />
           <div
             aria-hidden
@@ -174,22 +176,20 @@ async function Contenido({ searchParams }: { searchParams: Promise<Params> }) {
           </dl>
           <div className="franja-marca absolute inset-x-6 bottom-0 h-px" />
         </div>
-        {[...saldos]
-          .sort((a, b) => Number(b.cuenta === CAJA) - Number(a.cuenta === CAJA))
-          .map((c) => (
-            <TarjetaCuenta
-              key={c.cuenta}
-              cuenta={c.cuenta}
-              saldo={c.saldo}
-              entradas={c.entradas}
-              salidas={c.salidas}
-              activa={filtro.cuenta === c.cuenta}
-              href={urlCon("/movimientos", sp, {
-                cuenta: filtro.cuenta === c.cuenta ? undefined : c.cuenta,
-                pagina: undefined,
-              })}
-            />
-          ))}
+        {saldos.map((c) => (
+          <TarjetaCuenta
+            key={c.cuenta}
+            cuenta={c.cuenta}
+            saldo={c.saldo}
+            entradas={c.entradas}
+            salidas={c.salidas}
+            activa={filtro.cuenta === c.cuenta}
+            href={urlCon("/movimientos", sp, {
+              cuenta: filtro.cuenta === c.cuenta ? undefined : c.cuenta,
+              pagina: undefined,
+            })}
+          />
+        ))}
       </section>
 
       <Tarjeta id="nuevo-movimiento" titulo="Nuevo movimiento" icono="mas" descripcion="Ingreso, egreso o transferencia entre cuentas">
@@ -501,7 +501,7 @@ function TarjetaCuenta({
   href: string;
 }) {
   const estilo = estiloDe(cuenta);
-  const caja = cuenta === CAJA;
+  const caja = CAJAS.includes(cuenta);
   return (
     <Link
       href={href}

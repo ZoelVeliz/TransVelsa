@@ -37,6 +37,7 @@ export const RESPONSABLES = [
   { nombre: "Mama", clase: "bg-green-400", texto: "text-tinta" },
   { nombre: "Joelmir", clase: "bg-sky-300", texto: "text-tinta" },
   { nombre: "Caja chica", clase: "bg-blue-900", texto: "text-white" },
+  { nombre: "Efectivo", clase: "bg-violet-400", texto: "text-tinta" },
 ] as const;
 
 export const ESTILO_ESTATUS: Record<(typeof ESTATUS_VIAJE)[number], string> = {

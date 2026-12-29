@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { and, asc, eq, gte, lte, type SQL } from "drizzle-orm";
 import { camiones, db, gastos, viajes } from "./db";
-import { CUENTAS, libroDelPeriodo, type Asiento } from "./cuentas";
+import { CUENTAS_ORDENADAS, libroDelPeriodo, type Asiento } from "./cuentas";
 import { paramFecha, paramNumero, type Params } from "./filtros";
 import { cantidad, fechasDeSemanas, formatoFecha } from "./formato";
 import {
@@ -24,7 +24,6 @@ import {
 
 export type PeriodoCuentas = { fechaDesde?: string; fechaHasta?: string };
 
-const CAJA = "Caja chica";
 const VERDE = "FF15803D";
 const ROJO_TEXTO = "FFB91C1C";
 
@@ -214,27 +213,25 @@ export async function libroGastosYCuentas(periodo: PeriodoCuentas, hoy: string) 
   ]);
 
   // Cada cuenta: saldo inicial, lo que movió en el periodo y saldo final.
-  // Caja chica primero, como en la página.
-  const cuentas = [...CUENTAS]
-    .sort((a, b) => Number(b === CAJA) - Number(a === CAJA))
-    .map((cuenta) => {
-      const suyos = asientos.filter((a) => a.cuenta === cuenta);
-      const de = (f: (a: Asiento) => boolean) => sumar(suyos.filter(f), (a) => Math.abs(a.monto));
-      const c = {
-        cuenta,
-        asientos: suyos,
-        inicial: centavos(inicial[cuenta] ?? 0),
-        ingresos: de((a) => a.tipo === "Ingreso"),
-        recibido: de((a) => a.tipo === "Transferencia" && a.monto > 0),
-        enviado: de((a) => a.tipo === "Transferencia" && a.monto < 0),
-        egresos: de((a) => a.tipo === "Egreso"),
-        gastos: de((a) => a.tipo === "Gasto"),
-      };
-      return {
-        ...c,
-        final: centavos(c.inicial + c.ingresos + c.recibido - c.enviado - c.egresos - c.gastos),
-      };
-    });
+  // Caja chica y Efectivo primero, como en la página.
+  const cuentas = CUENTAS_ORDENADAS.map((cuenta) => {
+    const suyos = asientos.filter((a) => a.cuenta === cuenta);
+    const de = (f: (a: Asiento) => boolean) => sumar(suyos.filter(f), (a) => Math.abs(a.monto));
+    const c = {
+      cuenta,
+      asientos: suyos,
+      inicial: centavos(inicial[cuenta] ?? 0),
+      ingresos: de((a) => a.tipo === "Ingreso"),
+      recibido: de((a) => a.tipo === "Transferencia" && a.monto > 0),
+      enviado: de((a) => a.tipo === "Transferencia" && a.monto < 0),
+      egresos: de((a) => a.tipo === "Egreso"),
+      gastos: de((a) => a.tipo === "Gasto"),
+    };
+    return {
+      ...c,
+      final: centavos(c.inicial + c.ingresos + c.recibido - c.enviado - c.egresos - c.gastos),
+    };
+  });
 
   const rango = textoPeriodo(periodo);
   const subtitulo = `${rango} · generado el ${formatoFecha(hoy)}`;

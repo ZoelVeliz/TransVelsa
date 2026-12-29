@@ -4,6 +4,12 @@ import { RESPONSABLES } from "./constantes";
 import { db } from "./db";
 
 export const CUENTAS = RESPONSABLES.map((r) => r.nombre);
+/** Cuentas que no son de una persona: van primero y con tarjeta ancha. */
+export const CAJAS: readonly string[] = ["Caja chica", "Efectivo"];
+/** Las cuentas en el orden en que se muestran: las cajas y luego las personas. */
+export const CUENTAS_ORDENADAS = [...CUENTAS].sort(
+  (a, b) => Number(CAJAS.includes(b)) - Number(CAJAS.includes(a)),
+);
 export const TIPOS_ASIENTO = ["Ingreso", "Egreso", "Transferencia", "Gasto"] as const;
 
 export type Asiento = {
@@ -79,7 +85,7 @@ export async function obtenerSaldos() {
     from libro
     group by cuenta
   `);
-  return CUENTAS.map((cuenta) => {
+  return CUENTAS_ORDENADAS.map((cuenta) => {
     const r = rows.find((x) => x.cuenta === cuenta);
     const entradas = Number(r?.entradas ?? 0);
     const salidas = Number(r?.salidas ?? 0);
